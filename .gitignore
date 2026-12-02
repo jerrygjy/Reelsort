@@ -1,0 +1,30 @@
+# Backups
+*.bak
+
+# Build output
+ReelSort.exe
+*.pdb
+bin/
+obj/
+
+# Release packages
+*.zip
+
+# Visual Studio and editor files
+.vs/
+.vscode/
+*.user
+*.suo
+
+# Windows clutter
+Thumbs.db
+desktop.ini
+
+# ReelSort's own data files, in case copies end up here
+settings.txt
+moves.log
+rotations.txt
+pinned.txt
+
+# Local upload helper
+publish-to-github.bat
