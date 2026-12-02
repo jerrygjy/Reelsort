@@ -28,3 +28,7 @@ pinned.txt
 
 # Local upload helper
 publish-to-github.bat
+
+# Screenshot demo
+demo/
+demo.bat

@@ -1,7 +1,28 @@
 # ReelSort
 
-A Windows file browser for sorting videos and pictures: preview, quick-move into folders, see what uses
-storage, and find duplicates. One C# source file, WPF, no third-party packages.
+**Preview. Sort. Reclaim your space.**
+
+ReelSort turns a cluttered video and picture folder into an organised library. Watch a clip, send it where it
+belongs with one key, and find out what is eating your drive. Free, open source and built for Windows.
+
+![ReelSort main window with file list and video preview](docs/screenshots/main.png)
+
+## Why ReelSort
+
+- **See it before you move it.** Thumbnails and a built-in preview with seek, volume and rotation.
+- **Sort at speed.** Number keys send files to your folders, pinned folders are one click away, and moves can be undone.
+- **Spot the space hogs.** Folder sizes and share bars put your biggest files and folders in plain sight.
+- **Clear out duplicates.** Matching copies are grouped, and you choose which one to keep.
+- **Think before you delete.** Hover hints suggest what a file probably is.
+- **Yours alone.** No accounts, no third-party packages and no network code of its own.
+
+## Find what takes up space
+
+![Files and folders sorted by size with share bars](docs/screenshots/storage.png)
+
+## Clear out duplicates
+
+Scan the listed files, then keep the oldest, newest or shortest-named copy of each match, or choose by hand.
 
 ## Warning
 
