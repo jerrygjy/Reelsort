@@ -13,6 +13,7 @@ belongs with one key, and find out what is eating your drive. Free, open source 
 - **Sort at speed.** Number keys send files to your folders, pinned folders are one click away, and moves can be undone.
 - **Spot the space hogs.** Folder sizes and share bars put your biggest files and folders in plain sight.
 - **Clear out duplicates.** Matching copies are grouped, and you choose which one to keep.
+- **Reorganize in one go.** Group videos into folders by resolution, or pull files out of subfolders, with a preview first.
 - **Think before you delete.** Hover hints suggest what a file probably is.
 - **Yours alone.** No accounts, no third-party packages and no network code of its own.
 
@@ -53,6 +54,7 @@ ReelSort has no network code of its own. It keeps these files in `%AppData%\Reel
 | `moves.log` | Every move and rename, with full paths |
 | `rotations.txt` | Saved preview rotation per file, with full paths |
 | `pinned.txt` | Pinned folder paths |
+| `favorites.txt` | Favorite folder paths |
 
 Delete that folder to clear them. Check these files for private paths before attaching them to a bug report.
 

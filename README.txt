@@ -39,7 +39,8 @@ Using it
 - "File info" and "Move buttons" boxes under the preview (keys I and M) hide those sections to enlarge the video.
   Keys 1-9 still move files while the buttons are hidden.
 - Pinned folders: "+ Pin folder…" under the preview, or right-click a folder in the tree or list. Click a pin (or
-  Ctrl+1-9) to move the selected files there. Right-click a pin to open or unpin it.
+  Ctrl+1-9) to move the selected files there. To remove a pin, click the X beside it, right-click it, right-click the folder, or use
+  Tools > Unpin folder (which also offers Unpin all). Unpinning never changes the folder or its files.
 - Folder sizes include OneDrive folders; links and junctions are not followed. Find duplicates skips online-only files.
 - Resize: drag the divider left of the preview for width, and the bar under the playback controls for video height
   (double-click that bar to reset). Both sizes are remembered.
@@ -47,8 +48,38 @@ Using it
   It groups by size, compares samples, then (default) compares whole files with SHA-256. Choose which copy to keep
   (Oldest, Newest, Shortest name, or tick files / press Space), then Move marked (to _Duplicates by default) or
   Recycle marked. Rows to be removed are tinted. At least one copy of each group is always kept.
+- Drag and drop: drag files or folders onto a folder in the left-hand tree, or onto a folder in the list.
+  Rest on a closed folder to open it. Undo last move reverses it.
+- Recycle and Move also work on folders (with everything inside), after asking. System folders, main user
+  folders and folder links are not recycled. Folders can only be moved within the same drive.
+- While files move, a progress bar shows which file, how much is done and, across drives, the speed and time
+  left. Cancel keeps the file being copied where it was and leaves the rest; files already moved can be undone.
+- Favorites (top left) are places to jump to. Press Add for the folder being shown, drag a folder onto the box, or
+  right-click any folder. Click to open; the X removes it. Files can be dropped on a favorite to move them.
+  (Pinned folders, under the preview, are one-click move targets.)
+
+Area names (View > Show section names turns the labels off)
+- Toolbar        top row: Open folder, Back, Up, path, Filter, Min MB, View, Tools
+- Favorites      top left        - Folders       folder tree below it
+- Files          middle list     - Preview       picture or video, top right
+- Playback       buttons under the preview
+- Quick actions  Recycle button, Pinned folders, Move to
+- File info      description of the selected file
+- Message bar    appears after an action      - Progress bar   appears while files move
+- Move bar       Base folder, Folder name, Move, Undo, Rename, Select all
+- Status bar     bottom line with counts and sizes
+- Find duplicates window: Scan bar, Results, Keep bar, Remove bar
 
 Visual Studio / MSBuild
 - Open ReelSort.sln in Visual Studio 2019/2022 (workload ".NET desktop development") and press F5, or run
   "msbuild ReelSort.sln /p:Configuration=Release". Output goes to bin\Release\ReelSort.exe.
 - build.bat does the same without Visual Studio.
+
+Organize and flatten (Tools menu, or right-click a folder in the tree)
+- Organize videos by resolution: moves videos into 8K, 4K, 1440p, 1080p, 720p or SD folders
+  (or exact sizes such as 1920x1080). Videos Windows cannot read stay where they are.
+  Subtitle files are not moved with their videos.
+- Bring subfolder files into this folder: moves files out of all subfolders. Hidden and system
+  files and the _Duplicates folder are left alone.
+- Both show a preview first, and Undo reverses the whole run until ReelSort is closed.
+- Area names in these windows: Options bar, Preview list, Action bar.

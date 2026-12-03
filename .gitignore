@@ -25,6 +25,7 @@ settings.txt
 moves.log
 rotations.txt
 pinned.txt
+favorites.txt
 
 # Local upload helper
 publish-to-github.bat

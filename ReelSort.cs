@@ -72,6 +72,7 @@ namespace ReelSort
   <Style TargetType='Button'>
     <Setter Property='Background' Value='#FFFFFF'/>
     <Setter Property='Foreground' Value='#1F2937'/>
+    <Setter Property='HorizontalContentAlignment' Value='Center'/>
     <Setter Property='BorderBrush' Value='#CBD1D9'/>
     <Setter Property='BorderThickness' Value='1'/>
     <Setter Property='Template'>
@@ -79,7 +80,7 @@ namespace ReelSort
         <ControlTemplate TargetType='Button'>
           <Border x:Name='box' CornerRadius='5' Background='{TemplateBinding Background}'
                   BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}'>
-            <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='Center'
+            <ContentPresenter Margin='{TemplateBinding Padding}' HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}'
                               VerticalAlignment='Center' RecognizesAccessKey='True'/>
           </Border>
           <ControlTemplate.Triggers>
@@ -134,7 +135,7 @@ namespace ReelSort
     }
 
     // ------------------------------------------------------------------ helpers
-    public class MoveRec { public string From; public string To; }
+    public class MoveRec { public string From; public string To; public string Created; }   // Created: folder made for this move
 
     public class FileItem : INotifyPropertyChanged
     {
@@ -438,6 +439,7 @@ namespace ReelSort
         public static double TextScale = 1;
         public static bool RememberRotation = true;
         public static bool RotateThumbnails = true;
+        public static bool SectionNames = true;
     }
 
     // Rotation chosen for each file, kept in %AppData%\ReelSort\rotations.txt as "degrees<TAB>path".
@@ -532,17 +534,29 @@ namespace ReelSort
 
     // ------------------------------------------------------------------ pinned folders
     // One full path per line in %AppData%\ReelSort\pinned.txt; the order is the order of the Ctrl+number keys.
-    public static class Pins
+    // Pinned folders are where files are moved to; favorites are places to jump to.
+    public static class Saved
     {
-        static readonly object gate = new object();
-        static List<string> list;
+        public static readonly FolderList Pins = FolderList.Open("pinned.txt");
+        public static readonly FolderList Favorites = FolderList.Open("favorites.txt");
+    }
 
-        static string Store
+    public sealed class FolderList
+    {
+        readonly object gate = new object();
+        readonly string file;
+        List<string> list;
+
+        FolderList(string fileName) { file = fileName; }
+
+        public static FolderList Open(string fileName) { return new FolderList(fileName); }
+
+        string Store
         {
-            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ReelSort", "pinned.txt"); }
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ReelSort", file); }
         }
 
-        static void Load()
+        void Load()
         {
             if (list != null) return;
             list = new List<string>();
@@ -550,7 +564,7 @@ namespace ReelSort
             catch { }
         }
 
-        static void Save()
+        void Save()
         {
             try
             {
@@ -567,13 +581,13 @@ namespace ReelSort
             return p.Length > 3 ? p.TrimEnd('\\') : p;
         }
 
-        public static List<string> All()
+        public List<string> All()
         {
             lock (gate) { Load(); return list.ToList(); }
         }
 
         // False if it was already pinned.
-        public static bool Add(string path)
+        public bool Add(string path)
         {
             lock (gate)
             {
@@ -586,18 +600,29 @@ namespace ReelSort
             }
         }
 
-        public static void Remove(string path)
+        public bool Has(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return false;
+            lock (gate)
+            {
+                Load();
+                return list.Contains(Clean(path), StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        public void Remove(string path)
         {
             lock (gate)
             {
                 Load();
+                path = Clean(path);
                 list.RemoveAll(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase));
                 Save();
             }
         }
 
         // A pinned folder (or a folder above it) was renamed: the pin follows.
-        public static void Moved(string from, string to)
+        public void Moved(string from, string to)
         {
             lock (gate)
             {
@@ -642,11 +667,11 @@ namespace ReelSort
             var thumbs = new CheckBox { Content = "Show thumbnails rotated the same way", IsChecked = Prefs.RotateThumbnails, Margin = new Thickness(0, 6, 0, 0) };
             sp.Children.Add(remember);
             sp.Children.Add(thumbs);
-            var forget = U.Btn("Forget all saved rotations", (s, e) =>
+            var forget = U.Btn("trash", "Forget all saved rotations", (s, e) =>
             {
                 ForgetRotations = true;
                 var b = (Button)s;
-                b.Content = "Will be forgotten when you press OK";
+                U.SetLabel(b, "ok", "Will be forgotten when you press OK");
                 b.IsEnabled = false;
             });
             forget.HorizontalAlignment = HorizontalAlignment.Left;
@@ -654,7 +679,7 @@ namespace ReelSort
             sp.Children.Add(forget);
 
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 16, 0, 0) };
-            var ok = U.Btn("OK", (s, e) =>
+            var ok = U.Btn("ok", "OK", (s, e) =>
             {
                 ChosenScale = Scales[Math.Max(0, size.SelectedIndex)];
                 ChosenRemember = remember.IsChecked == true;
@@ -662,7 +687,7 @@ namespace ReelSort
                 DialogResult = true;
             });
             ok.IsDefault = true;
-            var cancel = U.Btn("Cancel", (s, e) => { DialogResult = false; });
+            var cancel = U.Btn("cancel", "Cancel", (s, e) => { DialogResult = false; });
             cancel.IsCancel = true;
             row.Children.Add(ok); row.Children.Add(cancel);
             sp.Children.Add(row);
@@ -994,8 +1019,9 @@ namespace ReelSort
         {
             if (!File.Exists(path) && !Directory.Exists(path)) return path;
             string dir = Path.GetDirectoryName(path);
-            string name = Path.GetFileNameWithoutExtension(path);
-            string ext = Path.GetExtension(path);
+            bool folder = Directory.Exists(path);
+            string name = folder ? Path.GetFileName(path) : Path.GetFileNameWithoutExtension(path);
+            string ext = folder ? "" : Path.GetExtension(path);
             for (int i = 1; ; i++)
             {
                 string p = Path.Combine(dir, name + " (" + i + ")" + ext);
@@ -1072,7 +1098,8 @@ namespace ReelSort
         public static void Log(string from, string to)
         {
             Rotations.Moved(from, to);
-            Pins.Moved(from, to);
+            Saved.Pins.Moved(from, to);
+            Saved.Favorites.Moved(from, to);
             try
             {
                 string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ReelSort");
@@ -1145,11 +1172,12 @@ namespace ReelSort
         [DllImport("shell32.dll", EntryPoint = "SHFileOperationW", CharSet = CharSet.Unicode)]
         static extern int ShFileOperation32(ref ShellOp32 op);
 
-        // Sends one file to the Recycle Bin. If Windows could only delete it permanently, Windows asks first.
+        // Sends one file or folder to the Recycle Bin. If Windows could only delete it permanently, Windows asks first.
         public static void Recycle(string path)
         {
             string full = Path.GetFullPath(path);
-            if (!File.Exists(full)) throw new FileNotFoundException("The file no longer exists.");
+            bool folder = Directory.Exists(full);
+            if (!folder && !File.Exists(full)) throw new FileNotFoundException("It no longer exists.");
             const uint Delete = 3;
             // silent, no ordinary confirmation, allow undo (recycle), warn before permanent deletion
             const ushort Flags = 0x0004 | 0x0010 | 0x0040 | 0x4000;
@@ -1164,13 +1192,122 @@ namespace ReelSort
                 var op = new ShellOp32 { Func = Delete, From = full + "\0", Flags = Flags };
                 code = ShFileOperation32(ref op); aborted = op.Aborted != 0;
             }
-            if (aborted || (code == 0 && File.Exists(full))) throw new IOException("Not deleted; the file was kept.");
+            if (aborted || (code == 0 && (folder ? Directory.Exists(full) : File.Exists(full)))) throw new IOException("Not deleted; it was kept.");
             if (code != 0) throw new IOException("Windows could not recycle it (code 0x" + code.ToString("X") + ").");
         }
 
-        public static Button Btn(string text, RoutedEventHandler h)
+        // Line icons on a 16 x 16 grid, drawn in the text colour of whatever holds them.
+        static readonly Dictionary<string, string> Icons = new Dictionary<string, string>
         {
-            var b = new Button { Content = text, Margin = new Thickness(3), Padding = new Thickness(12, 5, 12, 5) };
+            { "open", "M1.5,13 V3.5 H6 L7.5,5 H13 V7 M1.5,13 L3.5,7 H15 L13,13 Z" },
+            { "folder", "M1.5,13 V3 H6 L7.5,5 H14.5 V13 Z" },
+            { "back", "M14,8 H2.5 M7,3.5 L2.5,8 L7,12.5" },
+            { "up", "M8,14 V2.5 M3.5,7 L8,2.5 L12.5,7" },
+            { "move", "M1.5,13 V3 H6 L7.5,5 H14.5 V13 Z M5,9 H11 M8.5,6.8 L11,9 L8.5,11.2" },
+            { "undo", "M5.5,2.5 L2,6 L5.5,9.5 M2,6 H10 C12.5,6 14,7.8 14,10 C14,12.2 12.5,13.5 10,13.5 H7" },
+            { "rename", "M2,14 L3,10.5 L11,2.5 L13.5,5 L5.5,13 Z M9.5,4 L12,6.5" },
+            { "selectall", "M2,2 H14 V14 H2 Z M4.8,8 L7.2,10.4 L11.4,5.6" },
+            { "trash", "M2,4 H14 M6,4 V2 H10 V4 M3.5,4 L4.5,14.5 H11.5 L12.5,4 M6.5,6.5 V12 M9.5,6.5 V12" },
+            { "play", "M4,2.5 L13,8 L4,13.5 Z" },
+            { "pause", "M5,3 V13 M11,3 V13" },
+            { "rotleft", "M3,3 V7 H7 M3.4,7 C4.2,4.4 6,3 8.5,3 C11.5,3 14,5.3 14,8.3 C14,11.3 11.5,13.5 8.5,13.5 C7,13.5 5.7,13 4.7,12" },
+            { "rotright", "M13,3 V7 H9 M12.6,7 C11.8,4.4 10,3 7.5,3 C4.5,3 2,5.3 2,8.3 C2,11.3 4.5,13.5 7.5,13.5 C9,13.5 10.3,13 11.3,12" },
+            { "external", "M7,3 H2.5 V13.5 H13 V9 M9.5,2 H14 V6.5 M14,2 L7.5,8.5" },
+            { "explorer", "M1.5,13 V3 H6 L7.5,5 H14.5 V13 Z M1.5,7.5 H14.5" },
+            { "pin", "M5.5,2 H10.5 M6.5,2 V7 L4,10 H12 L9.5,7 V2 M8,10 V14.5" },
+            { "plus", "M8,2.5 V13.5 M2.5,8 H13.5" },
+            { "sort", "M2,3.5 H14 M2,8 H10.5 M2,12.5 H7" },
+            { "view", "M1,8 C3,4.5 5.5,3 8,3 C10.5,3 13,4.5 15,8 C13,11.5 10.5,13 8,13 C5.5,13 3,11.5 1,8 Z M6,8 A2,2 0 1 0 10,8 A2,2 0 1 0 6,8 Z" },
+            { "tools", "M2,4 H14 M2,8 H14 M2,12 H14 M5,2.5 V5.5 M11,6.5 V9.5 M7,10.5 V13.5" },
+            { "search", "M2,6.5 A4.5,4.5 0 1 0 11,6.5 A4.5,4.5 0 1 0 2,6.5 Z M10,10 L14,14" },
+            { "cancel", "M3.5,3.5 L12.5,12.5 M12.5,3.5 L3.5,12.5" },
+            { "ok", "M2.5,8.5 L6.5,12.5 L13.5,4" },
+            { "oldest", "M2,8 A6,6 0 1 0 14,8 A6,6 0 1 0 2,8 Z M8,4.5 V8 L5.5,9.5" },
+            { "newest", "M8,1.5 L9.8,6.2 L14.5,8 L9.8,9.8 L8,14.5 L6.2,9.8 L1.5,8 L6.2,6.2 Z" },
+            { "short", "M2,6 H14 M2,10 H8" },
+            { "clear", "M2,2 H14 V14 H2 Z M5.5,5.5 L10.5,10.5 M10.5,5.5 L5.5,10.5" },
+        };
+
+        public static FrameworkElement Icon(string name)
+        {
+            var path = new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(Icons[name]), StrokeThickness = 1.4,
+                StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+            };
+            path.SetBinding(System.Windows.Shapes.Shape.StrokeProperty,
+                new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.ForegroundProperty), RelativeSource = RelativeSource.Self });
+            var canvas = new Canvas { Width = 16, Height = 16 };
+            canvas.Children.Add(path);
+            var box = new Viewbox { Child = canvas, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            // grows with the text size setting
+            var size = new Binding { Path = new PropertyPath(System.Windows.Documents.TextElement.FontSizeProperty), RelativeSource = RelativeSource.Self };
+            box.SetBinding(FrameworkElement.WidthProperty, size);
+            box.SetBinding(FrameworkElement.HeightProperty, size);
+            return box;
+        }
+
+        // An icon followed by its text. Long text is trimmed with an ellipsis.
+        public static FrameworkElement Label(string icon, string text)
+        {
+            var row = new DockPanel();
+            var image = Icon(icon);
+            DockPanel.SetDock(image, Dock.Left);
+            row.Children.Add(image);
+            row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis });
+            return row;
+        }
+
+        public static void SetLabel(Button b, string icon, string text)
+        {
+            b.Content = Label(icon, text);
+            System.Windows.Automation.AutomationProperties.SetName(b, text);
+        }
+
+        delegate uint CopyProgress(long total, long transferred, long streamSize, long streamTransferred,
+            uint stream, uint reason, IntPtr source, IntPtr destination, IntPtr data);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        static extern bool MoveFileWithProgressW(string from, string to, CopyProgress progress, IntPtr data, uint flags);
+
+        // Like File.Move, but reports bytes copied (when the destination is another drive) and can be cancelled.
+        // A cancelled or failed copy leaves the original where it was.
+        public static void MoveFile(string from, string to, Action<long> report, Func<bool> cancelled)
+        {
+            CopyProgress progress = (total, transferred, a, b, c, d, e, f, g) =>
+            {
+                report(transferred);
+                return cancelled() ? 1u : 0u;   // 1 = cancel, and remove the partial copy
+            };
+            const uint CopyAllowed = 2, WriteThrough = 8;
+            bool ok = MoveFileWithProgressW(Path.GetFullPath(from), Path.GetFullPath(to), progress, IntPtr.Zero, CopyAllowed | WriteThrough);
+            int error = Marshal.GetLastWin32Error();
+            GC.KeepAlive(progress);
+            if (!ok)
+            {
+                if (error == 1235) throw new OperationCanceledException();
+                throw new IOException(new Win32Exception(error).Message);
+            }
+            if (File.Exists(from)) throw new IOException("Copied, but the original could not be removed. Both copies now exist.");
+        }
+
+        // The small name shown on each area of a window, so it can be referred to.
+        public static Border SectionTag(string name)
+        {
+            return new Border
+            {
+                Child = new TextBlock { Text = name.ToUpperInvariant(), FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(30, 64, 175)) },
+                Background = new SolidColorBrush(Color.FromRgb(219, 234, 254)), CornerRadius = new CornerRadius(3),
+                Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(2, 2, 6, 2),
+                HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Prefs.SectionNames ? Visibility.Visible : Visibility.Collapsed
+            };
+        }
+
+        public static Button Btn(string icon, string text, RoutedEventHandler h)
+        {
+            var b = new Button { Margin = new Thickness(3), Padding = new Thickness(12, 5, 12, 5) };
+            SetLabel(b, icon, text);
             b.Click += h;
             return b;
         }
@@ -1197,9 +1334,9 @@ namespace ReelSort
             tb = new TextBox { Text = initial, Margin = new Thickness(0, 6, 0, 10), Padding = new Thickness(3) };
             sp.Children.Add(tb);
             var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-            var ok = U.Btn("OK", (s, e) => { Value = tb.Text; DialogResult = true; });
+            var ok = U.Btn("ok", "OK", (s, e) => { Value = tb.Text; DialogResult = true; });
             ok.IsDefault = true;
-            var cancel = U.Btn("Cancel", (s, e) => { DialogResult = false; });
+            var cancel = U.Btn("cancel", "Cancel", (s, e) => { DialogResult = false; });
             cancel.IsCancel = true;
             row.Children.Add(ok); row.Children.Add(cancel);
             sp.Children.Add(row);
@@ -1226,6 +1363,11 @@ namespace ReelSort
         TextBlock emptyText, toastText;
         Border toast;
         Button toastUndo;
+        readonly List<Border> sectionTags = new List<Border>();
+        MenuItem sectionChk;
+        StackPanel favoritePanel;
+        FrameworkElement favoriteArea;
+        MoveProgress moving;
         GridView grid;
         GridViewColumn folderColumn;
         TextBlock statusText, infoText, timeText;
@@ -1286,7 +1428,7 @@ namespace ReelSort
                 if (busy)
                 {
                     e.Cancel = true;
-                    MessageBox.Show("Files are still being moved. Close ReelSort when that has finished.", "ReelSort");
+                    MessageBox.Show("Files are still being moved. Wait for that to finish, or press Cancel first.", "ReelSort");
                     return;
                 }
                 SaveSettings(); StopMedia();
@@ -1320,6 +1462,7 @@ namespace ReelSort
             RefreshNames();
             infoChk.IsChecked = Settings.Text(d, "showInfo") != "False";
             moveButtonsChk.IsChecked = Settings.Text(d, "showMoveButtons") != "False";
+            ShowSectionNames(Settings.Text(d, "sectionNames") != "False");
             ApplyPanels();
             double lowerHeight = Settings.Number(d, "lowerHeight", -1, -1, 4000);
             if (lowerHeight >= 0) lowerRow.Height = new GridLength(lowerHeight);
@@ -1346,6 +1489,7 @@ namespace ReelSort
             d["rotateThumbnails"] = Prefs.RotateThumbnails.ToString();
             d["showInfo"] = (infoChk.IsChecked == true).ToString();
             d["showMoveButtons"] = (moveButtonsChk.IsChecked == true).ToString();
+            d["sectionNames"] = Prefs.SectionNames.ToString();
             d["muted"] = (muteChk.IsChecked == true).ToString();
             d["volume"] = vol.Value.ToString(inv);
             d["sort"] = sortProp;
@@ -1362,17 +1506,23 @@ namespace ReelSort
 
             // status bar (bottom-most)
             statusText = new TextBlock { Margin = new Thickness(10, 4, 10, 4), Foreground = Theme.Muted };
-            var statusBar = new Border { Child = statusText, BorderBrush = Theme.Line, BorderThickness = new Thickness(0, 1, 0, 0) };
+            var statusRow = new DockPanel { Margin = new Thickness(6, 0, 0, 0) };
+            var statusTag = AreaTag("Status bar");
+            DockPanel.SetDock(statusTag, Dock.Left);
+            statusRow.Children.Add(statusTag);
+            statusRow.Children.Add(statusText);
+            var statusBar = new Border { Child = statusRow, BorderBrush = Theme.Line, BorderThickness = new Thickness(0, 1, 0, 0) };
             DockPanel.SetDock(statusBar, Dock.Bottom);
             dock.Children.Add(statusBar);
 
             // move bar
             var moveBar = new WrapPanel { Margin = new Thickness(6, 4, 6, 4) };
+            moveBar.Children.Add(AreaTag("Move bar"));
             moveBar.Children.Add(U.Lbl("Base folder:"));
             baseBox = new TextBox { Width = 300, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(2) };
             baseBox.LostFocus += (s, e) => RefreshNames();
             moveBar.Children.Add(baseBox);
-            moveBar.Children.Add(U.Btn("Browse…", (s, e) => { string p = PickFolder(baseBox.Text); if (p != null) { baseBox.Text = p; RefreshNames(); } }));
+            moveBar.Children.Add(U.Btn("folder", "Browse…", (s, e) => { string p = PickFolder(baseBox.Text); if (p != null) { baseBox.Text = p; RefreshNames(); } }));
             moveBar.Children.Add(U.Lbl("Folder name:"));
             nameBox = new ComboBox { IsEditable = true, Width = 220, Margin = new Thickness(2) };
             nameBox.PreviewKeyDown += (s, e) =>
@@ -1380,26 +1530,30 @@ namespace ReelSort
                 if (e.Key == Key.Enter && !nameBox.IsDropDownOpen) { e.Handled = true; if (!e.IsRepeat) DoMove(); }
             };
             moveBar.Children.Add(nameBox);
-            moveBtn = U.Btn("Move selected  →", (s, e) => DoMove());
+            moveBtn = U.Btn("move", "Move selected", (s, e) => DoMove());
             moveBtn.MinWidth = 145;
             moveBtn.IsEnabled = false;
             moveBtn.SetResourceReference(FrameworkElement.StyleProperty, "Primary");
             moveBar.Children.Add(moveBtn);
-            moveBar.Children.Add(U.Btn("Undo last move", (s, e) => DoUndo()));
-            moveBar.Children.Add(U.Btn("Rename (F2)", (s, e) => DoRename()));
-            moveBar.Children.Add(U.Btn("Select all", (s, e) => list.SelectAll()));
+            moveBar.Children.Add(U.Btn("undo", "Undo last move", (s, e) => DoUndo()));
+            moveBar.Children.Add(U.Btn("rename", "Rename (F2)", (s, e) => DoRename()));
+            moveBar.Children.Add(U.Btn("selectall", "Select all", (s, e) => SelectAllFiles()));
             var moveBorder = new Border { Child = moveBar, BorderBrush = Theme.Line, BorderThickness = new Thickness(0, 1, 0, 0), Background = Brushes.White };
             DockPanel.SetDock(moveBorder, Dock.Bottom);
             dock.Children.Add(moveBorder);
 
             // result bar, just above the move bar
             var toastRow = new DockPanel { Margin = new Thickness(10, 2, 6, 2) };
-            var close = U.Btn("✕", (s, e) => HideToast());
+            var close = new Button { Content = "✕", Margin = new Thickness(3), Padding = new Thickness(12, 5, 12, 5) };
+            close.Click += (s, e) => HideToast();
             close.ToolTip = "Dismiss";
             close.Focusable = false;
+            var toastTag = AreaTag("Message bar");
+            DockPanel.SetDock(toastTag, Dock.Left);
+            toastRow.Children.Add(toastTag);
             DockPanel.SetDock(close, Dock.Right);
             toastRow.Children.Add(close);
-            toastUndo = U.Btn("Undo (Ctrl+Z)", (s, e) => DoUndo());
+            toastUndo = U.Btn("undo", "Undo (Ctrl+Z)", (s, e) => DoUndo());
             toastUndo.Focusable = false;
             DockPanel.SetDock(toastUndo, Dock.Right);
             toastRow.Children.Add(toastUndo);
@@ -1409,17 +1563,24 @@ namespace ReelSort
             DockPanel.SetDock(toast, Dock.Bottom);
             dock.Children.Add(toast);
 
+            moving = new MoveProgress();
+            DockPanel.SetDock(moving, Dock.Bottom);
+            dock.Children.Add(moving);
+
             // toolbar (top): navigation and filters stay visible, the rest lives in menus
             var bar = new DockPanel { Margin = new Thickness(6) };
-            var open = U.Btn("Open folder…", (s, e) => { string p = PickFolder(currentFolder); if (p != null) NavigateTo(p, true); });
-            var up = U.Btn("⬆ Up", (s, e) => GoUp());
+            var open = U.Btn("open", "Open folder…", (s, e) => { string p = PickFolder(currentFolder); if (p != null) NavigateTo(p, true); });
+            var up = U.Btn("up", "Up", (s, e) => GoUp());
             up.ToolTip = "Up one folder (Backspace)";
-            backBtn = U.Btn("← Back", (s, e) => GoBack());
+            backBtn = U.Btn("back", "Back", (s, e) => GoBack());
             backBtn.ToolTip = "Previous folder (Alt+Left or the mouse Back button)";
             backBtn.IsEnabled = false;
             DockPanel.SetDock(open, Dock.Left);
             DockPanel.SetDock(backBtn, Dock.Left);
             DockPanel.SetDock(up, Dock.Left);
+            var barTag = AreaTag("Toolbar");
+            DockPanel.SetDock(barTag, Dock.Left);
+            bar.Children.Add(barTag);
             bar.Children.Add(open);
             bar.Children.Add(backBtn);
             bar.Children.Add(up);
@@ -1428,7 +1589,7 @@ namespace ReelSort
             subChk.Click += (s, e) => Reload();
             mediaOnlyChk = new MenuItem { Header = "Videos & images only", IsCheckable = true, IsChecked = true };
             mediaOnlyChk.Click += (s, e) => Reload();
-            var viewMenu = new MenuItem { Header = "View ▾", Padding = new Thickness(10, 5, 10, 5) };
+            var viewMenu = new MenuItem { Header = U.Label("view", "View ▾"), Padding = new Thickness(10, 5, 10, 5) };
             viewMenu.Items.Add(subChk);
             viewMenu.Items.Add(mediaOnlyChk);
             folderSizeChk = new MenuItem { Header = "Show folder sizes", IsCheckable = true, IsChecked = true };
@@ -1437,11 +1598,20 @@ namespace ReelSort
             thumbChk = new MenuItem { Header = "Show thumbnails", IsCheckable = true, IsChecked = true };
             thumbChk.Click += (s, e) => { Thumbs.Enabled = thumbChk.IsChecked; Reload(); };
             viewMenu.Items.Add(thumbChk);
-            var toolsMenu = new MenuItem { Header = "Tools ▾", Padding = new Thickness(10, 5, 10, 5) };
+            sectionChk = new MenuItem { Header = "Show section names", IsCheckable = true, IsChecked = true };
+            sectionChk.Click += (s, e) => ShowSectionNames(sectionChk.IsChecked);
+            viewMenu.Items.Add(sectionChk);
+            var toolsMenu = new MenuItem { Header = U.Label("tools", "Tools ▾"), Padding = new Thickness(10, 5, 10, 5) };
             toolsMenu.Items.Add(Mi("Find duplicates…", (s, e) => OpenDuplicates()));
+            toolsMenu.Items.Add(Mi("Organize videos by resolution…", (s, e) => OpenReorg(false)));
+            toolsMenu.Items.Add(Mi("Bring subfolder files into this folder…", (s, e) => OpenReorg(true)));
             var reload = Mi("Reload", (s, e) => Refresh());
             reload.InputGestureText = "F5";
             toolsMenu.Items.Add(reload);
+            var unpinMenu = new MenuItem { Header = "Unpin folder" };
+            unpinMenu.Items.Add(new MenuItem());   // placeholder, so it shows as a submenu
+            toolsMenu.Items.Add(unpinMenu);
+            toolsMenu.SubmenuOpened += (s, e) => { if (e.OriginalSource == toolsMenu) FillUnpinMenu(unpinMenu); };
             toolsMenu.Items.Add(Mi("Preferences…", (s, e) => OpenPreferences()));
             var menu = mainMenu = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
             menu.Items.Add(viewMenu);
@@ -1501,8 +1671,10 @@ namespace ReelSort
                 var n = tree.SelectedItem as TreeViewItem;
                 if (n != null) NavigateTo((string)n.Tag, false);
             };
-            Grid.SetColumn(tree, 0);
-            main.Children.Add(tree);
+            var side = BuildSideBar();
+            Grid.SetColumn(side, 0);
+            main.Children.Add(side);
+            EnableDropOnTree();
 
             var sp1 = new GridSplitter { Width = 7, HorizontalAlignment = HorizontalAlignment.Stretch, Background = Theme.Line };
             Grid.SetColumn(sp1, 1);
@@ -1513,8 +1685,11 @@ namespace ReelSort
             listArea.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             listArea.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             var summary = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
-            var largest = U.Btn("Largest first", (s, e) => { sortProp = "Size"; sortDir = ListSortDirection.Descending; ApplySort(); ScrollToTop(); });
+            var largest = U.Btn("sort", "Largest first", (s, e) => { sortProp = "Size"; sortDir = ListSortDirection.Descending; ApplySort(); ScrollToTop(); });
             largest.ToolTip = "Sort folders and files together by size";
+            var filesTag = AreaTag("Files");
+            DockPanel.SetDock(filesTag, Dock.Left);
+            summary.Children.Add(filesTag);
             DockPanel.SetDock(largest, Dock.Right);
             summary.Children.Add(largest);
             summaryText = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 8, 0), TextTrimming = TextTrimming.CharacterEllipsis };
@@ -1544,7 +1719,11 @@ namespace ReelSort
             Grid.SetColumn(sp2, 3);
             main.Children.Add(sp2);
 
-            var preview = BuildPreview();
+            var preview = new DockPanel();
+            var previewTag = AreaTag("Preview");
+            DockPanel.SetDock(previewTag, Dock.Top);
+            preview.Children.Add(previewTag);
+            preview.Children.Add(BuildPreview());
             Grid.SetColumn(preview, 4);
             main.Children.Add(preview);
 
@@ -1553,6 +1732,7 @@ namespace ReelSort
             debounce.Tick += (s, e) =>
             {
                 debounce.Stop();
+                if (busy) return;   // opening a preview could lock a file that is being moved
                 FileItem one = list.SelectedItems.Count == 1 ? list.SelectedItem as FileItem : null;
                 ShowPreview(one);
             };
@@ -1617,8 +1797,7 @@ namespace ReelSort
             };
             list.KeyDown += (s, e) =>
             {
-                if (e.Key == Key.Delete) { DoRecycle(); e.Handled = true; }
-                else if (e.Key == Key.F2) { DoRename(); e.Handled = true; }
+                if (e.Key == Key.F2) { DoRename(); e.Handled = true; }
                 else if (e.Key == Key.Enter)
                 {
                     var it = list.SelectedItem as FileItem;
@@ -1641,15 +1820,26 @@ namespace ReelSort
             var pin = Mi("Pin this folder", (s, e) =>
             {
                 var it = list.SelectedItem as FileItem;
-                PinFolder(it != null && it.IsDir ? it.FullPath : currentFolder);
+                TogglePin(it != null && it.IsDir ? it.FullPath : currentFolder);
             });
             cm.Items.Add(pin);
+            var favorite = Mi("Add to Favorites", (s, e) =>
+            {
+                var it = list.SelectedItem as FileItem;
+                ToggleFavorite(it != null && it.IsDir ? it.FullPath : currentFolder);
+            });
+            cm.Items.Add(favorite);
             cm.Opened += (s, e) =>
             {
                 var it = list.SelectedItem as FileItem;
-                pin.Header = it != null && it.IsDir ? "Pin this folder" : "Pin the folder being shown";
+                bool onFolder = it != null && it.IsDir;
+                string verb = Saved.Pins.Has(onFolder ? it.FullPath : currentFolder) ? "Unpin " : "Pin ";
+                pin.Header = verb + (onFolder ? "this folder" : "the folder being shown");
+                bool isFavorite = Saved.Favorites.Has(onFolder ? it.FullPath : currentFolder);
+                favorite.Header = (isFavorite ? "Remove " : "Add ") + (onFolder ? "this folder" : "the folder being shown")
+                    + (isFavorite ? " from Favorites" : " to Favorites");
                 toPinned.Items.Clear();
-                var all = Pins.All();
+                var all = Saved.Pins.All();
                 foreach (var p in all)
                 {
                     string path = p;
@@ -1657,9 +1847,160 @@ namespace ReelSort
                     toPinned.Items.Add(new MenuItem { Header = new TextBlock { Text = PinName(path, all) }, ToolTip = path });
                     ((MenuItem)toPinned.Items[toPinned.Items.Count - 1]).Click += (o, a) => MoveToPin(path);
                 }
-                toPinned.IsEnabled = all.Count > 0 && SelectedFiles().Count > 0;
+                toPinned.IsEnabled = all.Count > 0 && SelectedEntries().Count > 0;
             };
             list.ContextMenu = cm;
+            EnableDragFromList();
+        }
+
+        // ---------------------------------------------------------------- drag files / folders onto a folder
+        const string DragKind = "ReelSort.Items";
+        Point dragStart;
+        FileItem dragItem, selectOnRelease;
+        List<FileItem> dragging;
+        string dropFolder;
+        List<string> dropFavorites;
+        TreeViewItem hoverNode;
+        Control hoverMark;
+        DispatcherTimer hoverTimer;
+
+        static T Above<T>(object source) where T : DependencyObject
+        {
+            var d = source as DependencyObject;
+            while (d != null && !(d is T))
+                d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            return d as T;
+        }
+
+        void EnableDragFromList()
+        {
+            list.PreviewMouseLeftButtonDown += (s, e) =>
+            {
+                var row = Above<ListViewItem>(e.OriginalSource);
+                dragItem = row == null ? null : row.Content as FileItem;
+                selectOnRelease = null;
+                dragStart = e.GetPosition(list);
+                // pressing on one of several selected rows must not drop the others before the drag starts
+                if (dragItem != null && e.ClickCount == 1 && Keyboard.Modifiers == ModifierKeys.None && row.IsSelected && list.SelectedItems.Count > 1)
+                {
+                    row.Focus();
+                    selectOnRelease = dragItem;
+                    e.Handled = true;
+                }
+            };
+            list.PreviewMouseLeftButtonUp += (s, e) =>
+            {
+                if (selectOnRelease != null) { list.SelectedItems.Clear(); list.SelectedItem = selectOnRelease; }
+                selectOnRelease = null;
+                dragItem = null;
+            };
+            list.PreviewMouseMove += (s, e) =>
+            {
+                if (dragItem == null || e.LeftButton != MouseButtonState.Pressed || busy) return;
+                Vector moved = e.GetPosition(list) - dragStart;
+                if (Math.Abs(moved.X) < SystemParameters.MinimumHorizontalDragDistance && Math.Abs(moved.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                var picked = SelectedEntries();
+                if (!picked.Contains(dragItem)) picked = new List<FileItem> { dragItem };
+                dragItem = null;
+                selectOnRelease = null;
+                dragging = picked;
+                dropFolder = null;
+                dropFavorites = null;
+                DragDrop.DoDragDrop(list, new DataObject(DragKind, "items"), DragDropEffects.Move);
+                dragging = null;
+                MarkHover(null);
+                // move after the drag has ended, so that any question can be answered normally
+                string dest = dropFolder;
+                dropFolder = null;
+                if (dropFavorites != null) { foreach (var folder in dropFavorites) AddFavorite(folder); dropFavorites = null; return; }
+                if (dest == null) return;
+                if (!Directory.Exists(dest)) { Notice("Folder not found: " + dest); return; }
+                string label = Path.GetFileName(dest.TrimEnd('\\'));
+                MoveItems(picked, dest, label.Length == 0 ? dest : label);
+            };
+
+            list.AllowDrop = true;   // onto a folder row
+            list.DragOver += (s, e) => OnDrag(e, false);
+            list.Drop += (s, e) => OnDrag(e, true);
+            list.DragLeave += (s, e) => MarkHover(null);
+        }
+
+        void EnableDropOnTree()
+        {
+            tree.AllowDrop = true;
+            tree.DragOver += (s, e) => { OnDrag(e, false); ScrollTreeNearEdge(e); };
+            tree.Drop += (s, e) => OnDrag(e, true);
+            tree.DragLeave += (s, e) => MarkHover(null);
+            // resting on a closed folder opens it
+            hoverTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(800) };
+            hoverTimer.Tick += (s, e) => { hoverTimer.Stop(); if (dragging != null && hoverNode != null) hoverNode.IsExpanded = true; };
+        }
+
+        void OnDrag(DragEventArgs e, bool drop)
+        {
+            e.Handled = true;
+            e.Effects = DragDropEffects.None;
+            if (dragging == null || !e.Data.GetDataPresent(DragKind)) return;   // only things dragged from this list
+
+            string target = null;
+            Control mark = null;
+            var node = Above<TreeViewItem>(e.OriginalSource);
+            var row = Above<ListViewItem>(e.OriginalSource);
+            if (node != null) { target = node.Tag as string; mark = node; }
+            else if (row != null)
+            {
+                var it = row.Content as FileItem;
+                if (it != null && it.IsDir && !dragging.Contains(it)) { target = it.FullPath; mark = row; }
+            }
+            // a favorite takes files like any folder; the rest of the Favorites box adds the dragged folders
+            var button = Above<Button>(e.OriginalSource);
+            if (node == null && row == null && button != null && button.Tag is string) { target = (string)button.Tag; mark = button; }
+            else if (node == null && row == null && IsInside(e.OriginalSource, favoriteArea))
+            {
+                var folders = dragging.Where(i => i.IsDir).Select(i => i.FullPath).ToList();
+                MarkHover(null);
+                if (folders.Count == 0) return;
+                e.Effects = DragDropEffects.Move;   // nothing moves: the drag only offers this effect
+                if (drop) dropFavorites = folders;
+                return;
+            }
+            if (target == null) { MarkHover(null); return; }
+            e.Effects = DragDropEffects.Move;
+            if (drop) { dropFolder = target; MarkHover(null); }
+            else MarkHover(mark);
+        }
+
+        static bool IsInside(object source, DependencyObject container)
+        {
+            var d = source as DependencyObject;
+            while (d != null && d != container)
+                d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            return d != null;
+        }
+
+        void MarkHover(Control c)
+        {
+            if (ReferenceEquals(c, hoverMark)) return;
+            if (hoverMark != null) { hoverMark.ClearValue(Control.BorderBrushProperty); hoverMark.ClearValue(Control.BorderThicknessProperty); hoverMark.ClearValue(Control.BackgroundProperty); }
+            hoverMark = c;
+            hoverNode = c as TreeViewItem;
+            if (hoverTimer != null) hoverTimer.Stop();
+            if (c == null) return;
+            c.Background = new SolidColorBrush(Color.FromRgb(219, 234, 254));
+            c.BorderBrush = Brushes.RoyalBlue;
+            c.BorderThickness = new Thickness(1);
+            if (hoverNode != null && hoverTimer != null) hoverTimer.Start();
+        }
+
+        void ScrollTreeNearEdge(DragEventArgs e)
+        {
+            DependencyObject d = tree;
+            while (d != null && !(d is ScrollViewer))
+                d = VisualTreeHelper.GetChildrenCount(d) > 0 ? VisualTreeHelper.GetChild(d, 0) : null;
+            var scroll = d as ScrollViewer;
+            if (scroll == null) return;
+            double y = e.GetPosition(tree).Y;
+            if (y < 28) scroll.LineUp(); else if (y > tree.ActualHeight - 28) scroll.LineDown();
         }
 
         // [thumbnail, type icon or folder]  file name
@@ -1755,7 +2096,7 @@ namespace ReelSort
 
         Button DangerButton()
         {
-            var b = U.Btn("🗑  Recycle (Del)", (s, e) => DoRecycle());
+            var b = U.Btn("trash", "Recycle (Del)", (s, e) => DoRecycle());
             b.SetResourceReference(FrameworkElement.StyleProperty, "Danger");
             b.IsEnabled = false;
             b.Focusable = false;
@@ -1807,12 +2148,12 @@ namespace ReelSort
             media.MediaOpened += OnMediaOpened;
             media.MediaFailed += (s, e) =>
             {
-                hasMedia = false; isPlaying = false; playBtn.Content = "Play";
+                hasMedia = false; isPlaying = false; U.SetLabel(playBtn, "play", "Play");
                 media.Visibility = Visibility.Collapsed;
                 infoText.Text += "\n\nCannot preview this file here (" + e.ErrorException.Message + "). Try \"Open in player\".";
                 if (infoChk.IsChecked != true) Notice("Cannot preview this file here. Try \"Open in player\".");
             };
-            media.MediaEnded += (s, e) => { media.Pause(); mediaEnded = true; isPlaying = false; playBtn.Content = "Play"; };
+            media.MediaEnded += (s, e) => { media.Pause(); mediaEnded = true; isPlaying = false; U.SetLabel(playBtn, "play", "Play"); };
             img = new Image { Stretch = Stretch.Uniform, Visibility = Visibility.Collapsed };
             stage.Children.Add(media);
             stage.Children.Add(img);
@@ -1839,11 +2180,12 @@ namespace ReelSort
             videoArea.Children.Add(seekRow);
 
             var ctl = new WrapPanel { Margin = new Thickness(0, 2, 0, 2) };
-            playBtn = U.Btn("Play", (s, e) => TogglePlay());
+            ctl.Children.Add(AreaTag("Playback"));
+            playBtn = U.Btn("play", "Play", (s, e) => TogglePlay());
             ctl.Children.Add(playBtn);
-            rotateLeftBtn = U.Btn("⟲ Rotate", (s, e) => Rotate(-90));
+            rotateLeftBtn = U.Btn("rotleft", "Rotate", (s, e) => Rotate(-90));
             rotateLeftBtn.ToolTip = "Rotate left (Shift+R)";
-            rotateRightBtn = U.Btn("Rotate ⟳", (s, e) => Rotate(90));
+            rotateRightBtn = U.Btn("rotright", "Rotate", (s, e) => Rotate(90));
             rotateRightBtn.ToolTip = "Rotate right (R)";
             foreach (var b in new[] { rotateLeftBtn, rotateRightBtn })
             {
@@ -1857,8 +2199,8 @@ namespace ReelSort
             vol = new Slider { Minimum = 0, Maximum = 1, Value = 0.6, Width = 80, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center };
             vol.ValueChanged += (s, e) => { if (media != null) media.Volume = vol.Value; };
             ctl.Children.Add(vol);
-            ctl.Children.Add(U.Btn("Open in player", (s, e) => { var it = list.SelectedItem as FileItem; if (it != null && !it.IsDir) U.OpenExternal(it.FullPath); }));
-            ctl.Children.Add(U.Btn("Show in Explorer", (s, e) => { var it = list.SelectedItem as FileItem; if (it != null) U.ShowInExplorer(it.FullPath); }));
+            ctl.Children.Add(U.Btn("external", "Open in player", (s, e) => { var it = list.SelectedItem as FileItem; if (it != null && !it.IsDir) U.OpenExternal(it.FullPath); }));
+            ctl.Children.Add(U.Btn("explorer", "Show in Explorer", (s, e) => { var it = list.SelectedItem as FileItem; if (it != null) U.ShowInExplorer(it.FullPath); }));
             infoChk = PanelToggle("File info", "Show or hide the file details (I)");
             moveButtonsChk = PanelToggle("Move buttons", "Show or hide the 'Move to' buttons (M). Keys 1-9 still move.");
             var toggles = new StackPanel { Orientation = Orientation.Horizontal };   // wraps as one unit
@@ -1869,6 +2211,7 @@ namespace ReelSort
             videoArea.Children.Add(ctl);
 
             var quick = new StackPanel { Margin = new Thickness(0, 4, 0, 2) };
+            quick.Children.Add(AreaTag("Quick actions"));
             bigRecycleBtn = DangerButton();
             bigRecycleBtn.FontSize = 15;
             bigRecycleBtn.Padding = new Thickness(12, 9, 12, 9);
@@ -1877,7 +2220,7 @@ namespace ReelSort
             moveSection = new StackPanel();
             quick.Children.Add(moveSection);
             var pinHead = new DockPanel { Margin = new Thickness(4, 0, 0, 2) };
-            var addPin = U.Btn("+ Pin folder…", (s, e) => { string p = PickFolder(currentFolder); if (p != null) PinFolder(p); });
+            var addPin = U.Btn("plus", "Pin folder…", (s, e) => { string p = PickFolder(currentFolder); if (p != null) PinFolder(p); });
             addPin.Focusable = false;
             addPin.Padding = new Thickness(8, 2, 8, 2);
             DockPanel.SetDock(addPin, Dock.Right);
@@ -1896,6 +2239,7 @@ namespace ReelSort
             infoText = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4), FontSize = 13 };
             adviceHost = new ContentControl { Margin = new Thickness(4, 4, 4, 2), Focusable = false };
             var info = new StackPanel();
+            info.Children.Add(AreaTag("File info"));
             info.Children.Add(adviceHost);
             info.Children.Add(infoText);
             var sv = infoScroll = new ScrollViewer { Content = info, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -1953,8 +2297,18 @@ namespace ReelSort
         {
             var n = new TreeViewItem { Header = header, Tag = path };
             var cm = new ContextMenu();
-            cm.Items.Add(Mi("Pin this folder", (s, e) => PinFolder(path)));
-            cm.Opened += (s, e) => cm.FontSize = 12 * Prefs.TextScale;
+            var pin = Mi("Pin this folder", (s, e) => TogglePin(path));
+            cm.Items.Add(pin);
+            var fav = Mi("Add to Favorites", (s, e) => ToggleFavorite(path));
+            cm.Items.Add(fav);
+            cm.Items.Add(Mi("Organize videos by resolution…", (s, e) => { NavigateTo(path, true); if (currentFolder == path) OpenReorg(false); }));
+            cm.Items.Add(Mi("Bring subfolder files up into this folder…", (s, e) => { NavigateTo(path, true); if (currentFolder == path) OpenReorg(true); }));
+            cm.Opened += (s, e) =>
+            {
+                cm.FontSize = 12 * Prefs.TextScale;
+                fav.Header = Saved.Favorites.Has(path) ? "Remove from Favorites" : "Add to Favorites";
+                pin.Header = Saved.Pins.Has(path) ? "Unpin this folder" : "Pin this folder";
+            };
             n.ContextMenu = cm;
             n.Items.Add("...");
             n.Expanded += (s, e) => { if (e.OriginalSource == n) Populate(n); };
@@ -2143,15 +2497,15 @@ namespace ReelSort
             for (int i = 0; i < quickNames.Count; i++)
             {
                 string folder = quickNames[i];
-                var b = U.Btn("", (s, e) => MoveTo(folder));
-                b.Content = new TextBlock { Text = (i + 1) + "  " + folder, TextTrimming = TextTrimming.CharacterEllipsis };
+                var b = U.Btn("folder", "", (s, e) => MoveTo(folder));
+                U.SetLabel(b, "folder", (i + 1) + "  " + folder);
                 b.ToolTip = Path.Combine(baseDir, folder);
                 b.Focusable = false;   // keep keyboard focus in the file list
                 quickPanel.Children.Add(b);
             }
             if (quickNames.Count == 0)
                 quickPanel.Children.Add(new TextBlock { Text = "No folders yet.", Margin = new Thickness(4) });
-            quickPanel.IsEnabled = SelectedFiles().Count > 0;
+            quickPanel.IsEnabled = SelectedEntries().Count > 0;
         }
 
         // ---------------------------------------------------------------- loading / sorting / status
@@ -2421,13 +2775,14 @@ namespace ReelSort
         // The move controls say what they will act on, and grey out when there is nothing to move.
         void UpdateActions()
         {
-            var files = SelectedFiles();
-            int n = files.Count;
-            string recycle = n == 0 ? "🗑  Recycle (Del)"
-                : "🗑  Recycle " + (n == 1 ? "1 file" : n + " files") + " · " + U.Size(files.Sum(f => f.Size)) + " (Del)";
-            bigRecycleBtn.Content = recycle;
+            var picked = SelectedEntries();
+            int n = picked.Count;
+            string what = n == 0 ? "" : Describe(picked);
+            // folder sizes may still be counting, so a total is shown for files only
+            if (n > 0 && picked.All(i => !i.IsDir)) what += " · " + U.Size(picked.Sum(i => i.Size));
+            U.SetLabel(bigRecycleBtn, "trash", n == 0 ? "Recycle (Del)" : "Recycle " + what + " (Del)");
             bigRecycleBtn.IsEnabled = n > 0;
-            moveBtn.Content = n == 0 ? "Move selected  →" : n == 1 ? "Move 1 file  →" : "Move " + n + " files  →";
+            U.SetLabel(moveBtn, "move", n == 0 ? "Move selected" : "Move " + Describe(picked));
             moveBtn.IsEnabled = n > 0;
             quickPanel.IsEnabled = n > 0;
         }
@@ -2449,8 +2804,10 @@ namespace ReelSort
             if (view == null) { statusText.Text = note; return; }
             var vis = view.Cast<FileItem>().Where(i => !i.IsDir).ToList();
             var sel = list.SelectedItems.Cast<FileItem>().Where(i => !i.IsDir).ToList();
+            int dirsPicked = list.SelectedItems.Count - sel.Count;
             int folders = view.Cast<FileItem>().Count(i => i.IsDir);
-            string s = (folders > 0 ? folders + (folders == 1 ? " folder, " : " folders, ") : "") + vis.Count + " files · " + U.Size(vis.Sum(i => i.Size)) + " shown     |     Selected: " + sel.Count + " · " + U.Size(sel.Sum(i => i.Size));
+            string s = (folders > 0 ? folders + (folders == 1 ? " folder, " : " folders, ") : "") + vis.Count + " files · " + U.Size(vis.Sum(i => i.Size)) + " shown     |     Selected: " + sel.Count + " · " + U.Size(sel.Sum(i => i.Size))
+                + (dirsPicked > 0 ? " + " + dirsPicked + (dirsPicked == 1 ? " folder" : " folders") : "");
             if (note.Length > 0) s += "     |     " + note;
             statusText.Text = s;
         }
@@ -2461,7 +2818,7 @@ namespace ReelSort
             StopMedia();
             img.Visibility = Visibility.Collapsed;
             media.Visibility = Visibility.Collapsed;
-            playBtn.Content = "Play";
+            U.SetLabel(playBtn, "play", "Play");
             adviceHost.Content = it == null ? null : AdviceCard.Build(it, false);
             shown = it;
             stageHint.Visibility = it != null && !it.IsDir && U.IsMedia(it.Ext) ? Visibility.Collapsed : Visibility.Visible;
@@ -2493,7 +2850,7 @@ namespace ReelSort
                     media.Play();
                     isPlaying = true;
                     hasMedia = true;
-                    playBtn.Content = "Pause";
+                    U.SetLabel(playBtn, "pause", "Pause");
                 }
                 catch (Exception ex) { infoText.Text += "\n\n" + ex.Message; }
             }
@@ -2520,11 +2877,160 @@ namespace ReelSort
         void PinFolder(string path)
         {
             if (!Directory.Exists(path)) { Notice("Folder not found: " + path); return; }
-            bool added = Pins.Add(path);
+            bool added = Saved.Pins.Add(path);
             RefreshPins();
             if (moveButtonsChk.IsChecked != true) { moveButtonsChk.IsChecked = true; ApplyPanels(); }
             if (added) ShowToast("Pinned " + path + ". Select files, then click it under the preview.", false);
             else Notice("That folder is already pinned.");
+        }
+
+        void UnpinFolder(string path)
+        {
+            Saved.Pins.Remove(path);
+            RefreshPins();
+            ShowToast("Unpinned " + path + ". The folder and its files were not changed.", false);
+        }
+
+        void TogglePin(string path)
+        {
+            if (Saved.Pins.Has(path)) UnpinFolder(path); else PinFolder(path);
+        }
+
+        void FillUnpinMenu(MenuItem menu)
+        {
+            menu.Items.Clear();
+            var all = Saved.Pins.All();
+            foreach (var p in all)
+            {
+                string path = p;
+                var item = new MenuItem { Header = new TextBlock { Text = PinName(path, all) }, ToolTip = path };
+                item.Click += (s, e) => UnpinFolder(path);
+                menu.Items.Add(item);
+            }
+            if (all.Count > 1)
+            {
+                menu.Items.Add(new Separator());
+                menu.Items.Add(Mi("Unpin all", (s, e) =>
+                {
+                    if (MessageBox.Show("Remove all " + all.Count + " pinned folders? The folders themselves are not changed.", "Confirm",
+                        MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
+                    foreach (var path in all) Saved.Pins.Remove(path);
+                    RefreshPins();
+                    ShowToast("Removed all pinned folders.", false);
+                }));
+            }
+            menu.IsEnabled = all.Count > 0;
+        }
+
+        // ---------------------------------------------------------------- section names
+        Border AreaTag(string name)
+        {
+            var tag = U.SectionTag(name);
+            sectionTags.Add(tag);
+            return tag;
+        }
+
+        void ShowSectionNames(bool show)
+        {
+            Prefs.SectionNames = show;
+            sectionChk.IsChecked = show;
+            foreach (var tag in sectionTags) tag.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ---------------------------------------------------------------- left side: favorites and folders
+        FrameworkElement BuildSideBar()
+        {
+            var side = new Grid();
+            side.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            side.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            side.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+
+            var area = new DockPanel { Background = Brushes.White, Margin = new Thickness(0, 0, 0, 6) };
+            var head = new DockPanel();
+            var add = U.Btn("plus", "Add", (s, e) => AddFavorite(currentFolder));
+            add.ToolTip = "Add the folder being shown. You can also drag a folder here, or right-click any folder.";
+            add.Focusable = false;
+            add.Padding = new Thickness(8, 2, 8, 2);
+            DockPanel.SetDock(add, Dock.Right);
+            head.Children.Add(add);
+            // this heading stays when section names are off, as the list needs it
+            head.Children.Add(new TextBlock { Text = "★ Favorites", FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) });
+            DockPanel.SetDock(head, Dock.Top);
+            area.Children.Add(head);
+            favoritePanel = new StackPanel();
+            area.Children.Add(new ScrollViewer { Content = favoritePanel, MaxHeight = 200, Focusable = false, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+            area.AllowDrop = true;
+            area.DragOver += (s, e) => OnDrag(e, false);
+            area.Drop += (s, e) => OnDrag(e, true);
+            area.DragLeave += (s, e) => MarkHover(null);
+            favoriteArea = area;
+            var top = new StackPanel();
+            top.Children.Add(AreaTag("Favorites"));
+            top.Children.Add(area);
+            side.Children.Add(top);
+
+            var foldersTag = AreaTag("Folders");
+            Grid.SetRow(foldersTag, 1);
+            side.Children.Add(foldersTag);
+            Grid.SetRow(tree, 2);
+            side.Children.Add(tree);
+            RefreshFavorites();
+            return side;
+        }
+
+        void RefreshFavorites()
+        {
+            if (favoritePanel == null) return;
+            favoritePanel.Children.Clear();
+            var all = Saved.Favorites.All();
+            foreach (var p in all)
+            {
+                string path = p;
+                var row = new DockPanel();
+                var remove = new Button { Content = U.Icon("cancel"), Padding = new Thickness(6, 3, 0, 3), Margin = new Thickness(2, 1, 2, 1), Focusable = false,
+                    ToolTip = "Remove from Favorites. The folder is not changed." };
+                System.Windows.Automation.AutomationProperties.SetName(remove, "Remove " + PinName(path, all) + " from Favorites");
+                remove.Click += (s, e) => RemoveFavorite(path);
+                DockPanel.SetDock(remove, Dock.Right);
+                row.Children.Add(remove);
+
+                var go = U.Btn("folder", PinName(path, all), (s, e) => NavigateTo(path, true));
+                go.Tag = path;   // lets files be dropped on it
+                go.Focusable = false;
+                go.HorizontalContentAlignment = HorizontalAlignment.Left;
+                go.Margin = new Thickness(2, 1, 0, 1);
+                go.Padding = new Thickness(8, 3, 8, 3);
+                go.ToolTip = path;
+                var cm = new ContextMenu();
+                cm.Items.Add(Mi("Remove from Favorites", (s, e) => RemoveFavorite(path)));
+                cm.Items.Add(Mi("Show in Explorer", (s, e) => U.ShowInExplorer(path)));
+                cm.Opened += (s, e) => cm.FontSize = 12 * Prefs.TextScale;
+                go.ContextMenu = cm;
+                row.Children.Add(go);
+                favoritePanel.Children.Add(row);
+            }
+            if (all.Count == 0)
+                favoritePanel.Children.Add(new TextBlock { Text = "None yet. Press Add, or drag a folder here.", Foreground = Theme.Muted, Margin = new Thickness(6), TextWrapping = TextWrapping.Wrap });
+        }
+
+        void AddFavorite(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !Directory.Exists(path)) { Notice("Folder not found: " + path); return; }
+            if (!Saved.Favorites.Add(path)) { Notice("That folder is already in Favorites."); return; }
+            RefreshFavorites();
+            ShowToast("Added " + path + " to Favorites.", false);
+        }
+
+        void RemoveFavorite(string path)
+        {
+            Saved.Favorites.Remove(path);
+            RefreshFavorites();
+            ShowToast("Removed " + path + " from Favorites. The folder was not changed.", false);
+        }
+
+        void ToggleFavorite(string path)
+        {
+            if (Saved.Favorites.Has(path)) RemoveFavorite(path); else AddFavorite(path);
         }
 
         // Folder name, with its parent added when two pins share a name.
@@ -2540,26 +3046,38 @@ namespace ReelSort
         {
             // a pinned folder that has gone (unplugged drive, deleted) is not silently re-created
             if (!Directory.Exists(path)) { Notice("Pinned folder not found: " + path); return; }
-            MoveInto(path, PinName(path, Pins.All()));
+            MoveInto(path, PinName(path, Saved.Pins.All()));
         }
 
         void RefreshPins()
         {
+            RefreshFavorites();
             pinPanel.Children.Clear();
-            var all = Pins.All();
+            var all = Saved.Pins.All();
             for (int i = 0; i < all.Count; i++)
             {
                 string path = all[i];
-                var b = U.Btn("", (s, e) => MoveToPin(path));
-                b.Content = new TextBlock { Text = "📌 " + (i < 9 ? (i + 1) + "  " : "") + PinName(path, all), MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis };
+                var b = U.Btn("pin", "", (s, e) => MoveToPin(path));
+                U.SetLabel(b, "pin", (i < 9 ? (i + 1) + "  " : "") + PinName(path, all));
+                b.MaxWidth = 260;
                 b.ToolTip = "Move selected files to " + path + "\nRight-click to open or unpin.";
                 b.Focusable = false;
                 var cm = new ContextMenu();
                 cm.Items.Add(Mi("Open this folder", (s, e) => NavigateTo(path, true)));
-                cm.Items.Add(Mi("Unpin", (s, e) => { Pins.Remove(path); RefreshPins(); }));
+                cm.Items.Add(Mi("Unpin", (s, e) => UnpinFolder(path)));
                 cm.Opened += (s, e) => cm.FontSize = 12 * Prefs.TextScale;
                 b.ContextMenu = cm;
-                pinPanel.Children.Add(b);
+                b.Margin = new Thickness(3, 3, 0, 3);
+
+                var remove = new Button { Content = U.Icon("cancel"), Margin = new Thickness(1, 3, 6, 3), Padding = new Thickness(7, 5, 1, 5), Focusable = false };
+                remove.ToolTip = "Unpin " + path + "\nThe folder and its files are not changed.";
+                System.Windows.Automation.AutomationProperties.SetName(remove, "Unpin " + PinName(path, all));
+                remove.Click += (s, e) => UnpinFolder(path);
+
+                var pair = new StackPanel { Orientation = Orientation.Horizontal };
+                pair.Children.Add(b);
+                pair.Children.Add(remove);
+                pinPanel.Children.Add(pair);
             }
             if (all.Count == 0)
                 pinPanel.Children.Add(new TextBlock { Text = "None yet. Use + Pin folder, or right-click a folder.", Foreground = Theme.Muted, Margin = new Thickness(4), TextWrapping = TextWrapping.Wrap });
@@ -2672,11 +3190,11 @@ namespace ReelSort
         void TogglePlay()
         {
             if (!hasMedia) return;
-            if (isPlaying) { media.Pause(); isPlaying = false; playBtn.Content = "Play"; }
+            if (isPlaying) { media.Pause(); isPlaying = false; U.SetLabel(playBtn, "play", "Play"); }
             else
             {
                 if (mediaEnded) { media.Stop(); mediaEnded = false; }   // rewind before replaying
-                media.Play(); isPlaying = true; playBtn.Content = "Pause";
+                media.Play(); isPlaying = true; U.SetLabel(playBtn, "pause", "Pause");
             }
         }
 
@@ -2715,7 +3233,7 @@ namespace ReelSort
             {
                 int pinSlot = e.Key >= Key.D1 && e.Key <= Key.D9 ? e.Key - Key.D1
                     : e.Key >= Key.NumPad1 && e.Key <= Key.NumPad9 ? e.Key - Key.NumPad1 : -1;
-                var pins = Pins.All();
+                var pins = Saved.Pins.All();
                 if (pinSlot >= 0 && pinSlot < pins.Count)
                 {
                     if (!e.IsRepeat) MoveToPin(pins[pinSlot]);
@@ -2732,6 +3250,12 @@ namespace ReelSort
             }
             if (focus is TextBox || focus is ComboBox || focus is ComboBoxItem || focus is MenuItem) return;   // typing, or a menu is open
 
+            if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None && !(focus is TreeViewItem))
+            {
+                if (!e.IsRepeat) DoRecycle();
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.Space)
             {
                 if (!(focus is Button) && !(focus is CheckBox)) { TogglePlay(); e.Handled = true; }
@@ -2806,9 +3330,43 @@ namespace ReelSort
         }
 
         // ---------------------------------------------------------------- actions
-        List<FileItem> SelectedFiles()
+        // Everything selected in the list, files and folders.
+        List<FileItem> SelectedEntries()
         {
-            return list.SelectedItems.Cast<FileItem>().Where(i => !i.IsDir).ToList();
+            return list.SelectedItems.Cast<FileItem>().ToList();
+        }
+
+        void SelectAllFiles()
+        {
+            list.SelectedItems.Clear();
+            foreach (var it in list.Items.Cast<FileItem>().Where(i => !i.IsDir).ToList()) list.SelectedItems.Add(it);
+        }
+
+        static string Describe(List<FileItem> picked)
+        {
+            int folders = picked.Count(i => i.IsDir), files = picked.Count - folders;
+            string f = files == 0 ? "" : files == 1 ? "1 file" : files + " files";
+            string d = folders == 0 ? "" : folders == 1 ? "1 folder" : folders + " folders";
+            return f + (files > 0 && folders > 0 ? " and " : "") + d;
+        }
+
+        static string Names(List<FileItem> picked)
+        {
+            return "  " + string.Join("\n  ", picked.Take(5).Select(i => i.Name + (i.IsDir ? "  (folder)" : "")).ToArray())
+                + (picked.Count > 5 ? "\n  …and " + (picked.Count - 5) + " more" : "");
+        }
+
+        // Drive roots, Windows, program and profile folders, and anything that contains one of them.
+        static bool IsProtected(string path)
+        {
+            string full = Path.GetFullPath(path).TrimEnd('\\') + "\\";
+            if (string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase)) return true;
+            var special = new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
+                Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.MyDocuments,
+                Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.MyVideos, Environment.SpecialFolder.MyPictures,
+                Environment.SpecialFolder.MyMusic, Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData }
+                .Select(x => Environment.GetFolderPath(x)).Concat(new[] { Environment.GetEnvironmentVariable("OneDrive") });
+            return special.Any(x => !string.IsNullOrEmpty(x) && (x.TrimEnd('\\') + "\\").StartsWith(full, StringComparison.OrdinalIgnoreCase));
         }
 
         // The row to select once the rows in "gone" have left the list: the next file, else the previous one.
@@ -2837,7 +3395,7 @@ namespace ReelSort
         void MoveTo(string name)
         {
             if (busy) return;
-            if (SelectedFiles().Count == 0) { Notice("Select one or more files first."); return; }
+            if (SelectedEntries().Count == 0) { Notice("Select one or more files or folders first."); return; }
             string baseDir = baseBox.Text.Trim();
             if (name.Length == 0) { Notice("Type a folder name first."); nameBox.Focus(); return; }
             if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) { Notice("The folder name contains characters Windows does not allow."); return; }
@@ -2846,43 +3404,68 @@ namespace ReelSort
             MoveInto(Path.Combine(baseDir, name), name);
         }
 
-        // Moves the selected files into the folder "dest"; "label" is how the result bar names it.
-        async void MoveInto(string dest, string label)
+        // Moves the selection into the folder "dest"; "label" is how the result bar names it.
+        void MoveInto(string dest, string label)
         {
-            if (busy) return;
-            var sel = SelectedFiles();
-            if (sel.Count == 0) { Notice("Select one or more files first."); return; }
+            MoveItems(SelectedEntries(), dest, label);
+        }
+
+        async void MoveItems(List<FileItem> picked, string dest, string label)
+        {
+            if (busy) { Notice("Wait for the current move to finish, or cancel it."); return; }
+            if (picked.Count == 0) { Notice("Select one or more files or folders first."); return; }
+            string into = Path.GetFullPath(dest).TrimEnd('\\') + "\\";
+            var sel = new List<FileItem>();
+            var refused = new List<string>();
+            foreach (var it in picked)
+            {
+                string parent = Path.GetDirectoryName(it.FullPath);
+                if (parent != null && string.Equals(parent.TrimEnd('\\') + "\\", into, StringComparison.OrdinalIgnoreCase)) continue;   // already there
+                if (it.IsDir && into.StartsWith(it.FullPath.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    refused.Add(it.Name + ": a folder cannot be moved into itself.");
+                else if (it.IsDir && IsProtected(it.FullPath))
+                    refused.Add(it.Name + ": this is a system or main user folder, so ReelSort leaves it in place.");
+                else if (it.IsDir && !string.Equals(Path.GetPathRoot(it.FullPath), Path.GetPathRoot(into), StringComparison.OrdinalIgnoreCase))
+                    refused.Add(it.Name + ": folders can only be moved within the same drive. Use File Explorer for this one.");
+                else sel.Add(it);
+            }
+            if (refused.Count > 0) MessageBox.Show(string.Join("\n", refused.Take(10).ToArray()), "Not moved");
+            if (sel.Count == 0) { if (refused.Count == 0) Notice("Already in that folder."); return; }
+            if (sel.Any(i => i.IsDir) && MessageBox.Show("Move " + Describe(sel) + " (folders with everything inside) to\n" + dest + " ?\n\n" + Names(sel),
+                "Confirm", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return;
             debounce.Stop();   // a pending preview would re-open a file that is about to move
             StopMedia();
             if (sizeCts != null) sizeCts.Cancel();
             busy = true;
-            int total = sel.Count;
+            moving.Begin("Moving", sel.Count, sel.Where(i => !i.IsDir).Sum(i => i.Size));
             Thumbs.Pause();
             var res = await Task.Run(() =>
             {
                 var done = new List<MoveRec>();
                 var errors = new List<string>();
                 try { Directory.CreateDirectory(dest); } catch (Exception ex) { errors.Add(ex.Message); return new Tuple<List<MoveRec>, List<string>>(done, errors); }
-                int n = 0;
                 foreach (var f in sel)
                 {
+                    if (moving.Cancelled) break;
+                    moving.Next(f.Name, f.IsDir ? 0 : f.Size);
                     try
                     {
                         string target = U.UniquePath(Path.Combine(dest, f.Name));
-                        if (string.Equals(Path.GetFullPath(f.FullPath), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase)) { n++; continue; }
-                        File.Move(f.FullPath, target);
+                        if (f.IsDir) Directory.Move(f.FullPath, target);
+                        else U.MoveFile(f.FullPath, target, moving.Report, () => moving.Cancelled);
                         done.Add(new MoveRec { From = f.FullPath, To = target });
                         U.Log(f.FullPath, target);
                     }
+                    catch (OperationCanceledException) { break; }
                     catch (Exception ex) { errors.Add(f.Name + ": " + ex.Message); }
-                    n++;
-                    int k = n;
-                    Dispatcher.BeginInvoke(new Action(() => { statusText.Text = "Moving " + k + " / " + total + "…"; }));
+                    moving.Done();
                 }
                 return new Tuple<List<MoveRec>, List<string>>(done, errors);
             });
+            moving.End();
             Thumbs.Resume();
             busy = false;
+            debounce.Start();
             if (res.Item1.Count > 0)
             {
                 undo.Push(res.Item1);
@@ -2892,16 +3475,23 @@ namespace ReelSort
                 SelectAndFocus(next);
                 foreach (var r in res.Item1) { ForgetSizes(r.From); ForgetSizes(r.To); }
                 AddFolderRow(dest);
-                string what = res.Item1.Count == 1 ? Path.GetFileName(res.Item1[0].From) : res.Item1.Count + " files";
+                string what = res.Item1.Count == 1 ? Path.GetFileName(res.Item1[0].From) : res.Item1.Count + " items";
                 ShowToast("Moved " + what + " to " + label, true);
             }
             StartSizing();
             RefreshNames();
+            RefreshPins();
             SyncTree(dest);
-            note = "Moved " + res.Item1.Count + " file(s) to " + dest;
+            if (res.Item1.Count > 0) SyncTree(Path.GetDirectoryName(res.Item1[0].From));
+            note = "Moved " + res.Item1.Count + " item(s) to " + dest;
             UpdateStatus();
+            if (moving.Cancelled)
+            {
+                int left = sel.Count - res.Item1.Count - res.Item2.Count;
+                ShowToast("Move cancelled. " + res.Item1.Count + " moved, " + left + " left where they were.", res.Item1.Count > 0);
+            }
             if (res.Item2.Count > 0)
-                MessageBox.Show(res.Item2.Count + " file(s) could not be moved:\n\n" + string.Join("\n", res.Item2.Take(10).ToArray()), "Some files failed");
+                MessageBox.Show(res.Item2.Count + " item(s) could not be moved:\n\n" + string.Join("\n", res.Item2.Take(10).ToArray()), "Some files failed");
         }
 
         // A move can create a folder inside the one being shown: list it, so its size is counted.
@@ -2929,37 +3519,59 @@ namespace ReelSort
             StopMedia();
             busy = true;
             var restored = new List<string>();
+            var notDone = new List<MoveRec>();   // left over if cancelled
+            moving.Begin("Moving back", batch.Count, 0);
             Thumbs.Pause();
             var errors = await Task.Run(() =>
             {
                 var errs = new List<string>();
-                foreach (var r in batch)
+                var sizes = batch.Select(r => File.Exists(r.To) ? new FileInfo(r.To).Length : 0L).ToList();
+                moving.SetTotal(sizes.Sum());
+                for (int i = 0; i < batch.Count; i++)
                 {
+                    var r = batch[i];
+                    if (moving.Cancelled) { notDone.Add(r); continue; }
+                    moving.Next(Path.GetFileName(r.To), sizes[i]);
                     try
                     {
-                        if (!File.Exists(r.To)) continue;
+                        bool folder = Directory.Exists(r.To);
+                        if (!folder && !File.Exists(r.To)) continue;
                         string dir = Path.GetDirectoryName(r.From);
                         Directory.CreateDirectory(dir);
                         string back = U.UniquePath(r.From);
-                        File.Move(r.To, back);
+                        if (folder) Directory.Move(r.To, back);
+                        else U.MoveFile(r.To, back, moving.Report, () => moving.Cancelled);
                         U.Log(r.To, back);
                         restored.Add(back);
                     }
+                    catch (OperationCanceledException) { notDone.Add(r); }
                     catch (Exception ex) { errs.Add(Path.GetFileName(r.To) + ": " + ex.Message); }
+                    moving.Done();
+                }
+                foreach (var made in batch.Where(r => r.Created != null).Select(r => r.Created).Distinct())
+                {
+                    try { if (Directory.Exists(made) && !Directory.EnumerateFileSystemEntries(made).Any()) Directory.Delete(made); }
+                    catch { }
                 }
                 return errs;
             });
+            moving.End();
             Thumbs.Resume();
             busy = false;
-            note = "Undid last move (" + batch.Count + " file(s))";
+            if (notDone.Count > 0) undo.Push(notDone);   // Undo again finishes the job
+            note = notDone.Count > 0 ? "Undo cancelled. " + restored.Count + " moved back, " + notDone.Count + " not yet."
+                : "Undid last move (" + batch.Count + " item(s))";
             if (errors.Count == 0) ShowToast(note, false); else HideToast();
             wantSelect = restored;
+            RefreshPins();
+            foreach (var r in batch) { SyncTree(Path.GetDirectoryName(r.From)); SyncTree(Path.GetDirectoryName(r.To)); }
             Refresh();
             if (errors.Count > 0) MessageBox.Show(string.Join("\n", errors.Take(10).ToArray()), "Some files could not be restored");
         }
 
         void DoRename()
         {
+            if (busy) { Notice("Wait for the current move to finish, or cancel it."); return; }
             var it = list.SelectedItem as FileItem;
             if (it == null || list.SelectedItems.Count != 1) { Notice("Select a single file or folder to rename."); return; }
             var dlg = new PromptWindow(this, "Rename", "New name for " + it.Name + ":", it.Name);
@@ -2987,27 +3599,35 @@ namespace ReelSort
 
         void DoRecycle()
         {
-            if (busy) return;
-            var sel = SelectedFiles();
-            if (sel.Count == 0) return;
-            string msg = "Send " + sel.Count + " file(s) (" + U.Size(sel.Sum(f => f.Size)) + ") to the Recycle Bin?\n\n"
-                + "Note: on drives without a Recycle Bin (some external/network drives) Windows deletes permanently.";
+            if (busy) { Notice("Wait for the current move to finish, or cancel it."); return; }
+            var sel = SelectedEntries();
+            if (sel.Count == 0) { Notice("Select a file or folder first."); return; }
+            var refused = sel.Where(i => i.IsDir && (IsProtected(i.FullPath) || U.IsLink(new DirectoryInfo(i.FullPath)))).ToList();
+            if (refused.Count > 0)
+            {
+                MessageBox.Show("ReelSort does not recycle system folders, main user folders or folder links:\n\n" + Names(refused), "Not recycled");
+                sel = sel.Except(refused).ToList();
+                if (sel.Count == 0) return;
+            }
+            bool folders = sel.Any(i => i.IsDir);
+            string msg = "Send " + Describe(sel) + " to the Recycle Bin?" + (folders ? " Folders go with everything inside them." : "") + "\n\n" + Names(sel)
+                + "\n\nNote: on drives without a Recycle Bin (some external/network drives) Windows deletes permanently.";
             var risky = sel.Where(f => FileGuide.For(f).Level == Safety.Keep).ToList();
             if (risky.Count > 0)
-                msg = "WARNING: " + risky.Count + " of these look like files Windows or a program needs:\n  "
-                    + string.Join("\n  ", risky.Take(5).Select(f => f.Name).ToArray()) + (risky.Count > 5 ? "\n  …" : "") + "\n\n" + msg;
-            // when something looks needed, Enter alone must not confirm
+                msg = "WARNING: " + risky.Count + " of these look like things Windows or a program needs:\n" + Names(risky) + "\n\n" + msg;
+            // for folders, or when something looks needed, Enter alone must not confirm
             var answer = MessageBox.Show(msg, "Confirm", MessageBoxButton.YesNo, MessageBoxImage.Warning,
-                risky.Count > 0 ? MessageBoxResult.No : MessageBoxResult.Yes);
+                folders || risky.Count > 0 ? MessageBoxResult.No : MessageBoxResult.Yes);
             if (answer != MessageBoxResult.Yes) return;
             debounce.Stop();
             StopMedia();
-            int ok = 0; var errs = new List<string>();
+            if (sizeCts != null) sizeCts.Cancel();
+            var errs = new List<string>();
             var gone = new List<FileItem>();
             Thumbs.Pause();
             foreach (var f in sel)
             {
-                try { U.Recycle(f.FullPath); gone.Add(f); ok++; }
+                try { U.Recycle(f.FullPath); gone.Add(f); }
                 catch (Exception ex) { errs.Add(f.Name + ": " + ex.Message); }
             }
             Thumbs.Resume();
@@ -3016,14 +3636,83 @@ namespace ReelSort
             SelectAndFocus(next);
             foreach (var f in gone) ForgetSizes(f.FullPath);
             StartSizing();
-            note = "Sent " + ok + " file(s) to the Recycle Bin";
-            if (ok > 0) ShowToast(note, false);
+            if (gone.Any(i => i.IsDir)) { SyncTree(currentFolder); RefreshNames(); RefreshPins(); }
+            note = "Sent " + Describe(gone) + " to the Recycle Bin";
+            if (gone.Count > 0) ShowToast(note, false);
             UpdateStatus();
-            if (errs.Count > 0) MessageBox.Show(string.Join("\n", errs.Take(10).ToArray()));
+            if (errs.Count > 0) MessageBox.Show(string.Join("\n", errs.Take(10).ToArray()), "Not recycled");
+        }
+
+        void OpenReorg(bool pullUp)
+        {
+            if (busy) { Notice("Wait for the current move to finish, or cancel it."); return; }
+            string root = currentFolder;
+            if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) { Notice("Open a folder first."); return; }
+            debounce.Stop();
+            StopMedia();
+            var w = new ReorgWindow(this, root, pullUp);
+            bool go = w.ShowDialog() == true;
+            debounce.Start();
+            if (go) RunPlan(root, w.Plan, pullUp, w.RemoveEmptyFolders);
+        }
+
+        // Carries out an accepted preview. The whole run is one step for Undo.
+        async void RunPlan(string root, List<PlanItem> plan, bool pullUp, bool removeEmpty)
+        {
+            if (busy || plan == null || plan.Count == 0) return;
+            debounce.Stop();
+            StopMedia();
+            if (sizeCts != null) sizeCts.Cancel();
+            busy = true;
+            var keep = new HashSet<string>(Saved.Pins.All().Concat(Saved.Favorites.All()).Select(x => x.TrimEnd('\\')), StringComparer.OrdinalIgnoreCase);
+            int removed = 0;
+            moving.Begin("Moving", plan.Count, plan.Sum(p => p.Size));
+            Thumbs.Pause();
+            var res = await Task.Run(() =>
+            {
+                var done = new List<MoveRec>();
+                var errors = new List<string>();
+                foreach (var p in plan)
+                {
+                    if (moving.Cancelled) break;
+                    moving.Next(p.Name, p.Size);
+                    try
+                    {
+                        bool isNew = !Directory.Exists(p.Folder);
+                        Directory.CreateDirectory(p.Folder);
+                        string target = U.UniquePath(Path.Combine(p.Folder, p.Name));
+                        U.MoveFile(p.Source, target, moving.Report, () => moving.Cancelled);
+                        done.Add(new MoveRec { From = p.Source, To = target, Created = isNew ? p.Folder : null });
+                        U.Log(p.Source, target);
+                    }
+                    catch (OperationCanceledException) { break; }
+                    catch (Exception ex) { errors.Add(p.Name + ": " + ex.Message); }
+                    moving.Done();
+                }
+                if (removeEmpty) removed = Reorg.RemoveEmpty(root, done.Select(r => Path.GetDirectoryName(r.From)), keep);
+                return new Tuple<List<MoveRec>, List<string>>(done, errors);
+            });
+            moving.End();
+            Thumbs.Resume();
+            busy = false;
+            debounce.Start();
+            if (res.Item1.Count > 0) undo.Push(res.Item1);
+            note = (pullUp ? "Brought " + res.Item1.Count + " file(s) up into the folder" : "Organized " + res.Item1.Count + " video(s) by resolution")
+                + (removed > 0 ? ", removed " + removed + " empty folder(s)" : "")
+                + (moving.Cancelled ? " (cancelled; the rest were left where they were)" : "");
+            ShowToast(note, res.Item1.Count > 0);
+            SyncTree(root);
+            foreach (var dir in res.Item1.Select(r => Path.GetDirectoryName(r.From)).Distinct(StringComparer.OrdinalIgnoreCase).ToList()) SyncTree(dir);
+            RefreshNames();
+            RefreshPins();
+            Refresh();
+            if (res.Item2.Count > 0)
+                MessageBox.Show(res.Item2.Count + " file(s) could not be moved:\n\n" + string.Join("\n", res.Item2.Take(10).ToArray()), "Some files failed");
         }
 
         void OpenDuplicates()
         {
+            if (busy) { Notice("Wait for the current move to finish, or cancel it."); return; }
             var files = view == null ? new List<FileItem>() : view.Cast<FileItem>().Where(i => !i.IsDir).ToList();
             if (files.Count < 2) { Notice("Nothing to compare. Open a folder (turn on View > Include subfolders to scan a whole tree)."); return; }
             StopMedia();
@@ -3031,6 +3720,494 @@ namespace ReelSort
             var w = new DupWindow(this, files, defDest);
             w.ShowDialog();
             Refresh();
+        }
+    }
+
+    // ------------------------------------------------------------------ video resolution, as Windows reports it
+    public static class VideoInfo
+    {
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        struct PropertyKey { public Guid Format; public int Id; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct PropVariant { public ushort Type, R1, R2, R3; public IntPtr Value, Extra; }
+
+        [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IPropertyStore
+        {
+            [PreserveSig] int GetCount(out uint count);
+            [PreserveSig] int GetAt(uint index, out PropertyKey key);
+            [PreserveSig] int GetValue(ref PropertyKey key, out PropVariant value);
+            [PreserveSig] int SetValue(ref PropertyKey key, ref PropVariant value);
+            [PreserveSig] int Commit();
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+        static extern int SHGetPropertyStoreFromParsingName(string path, IntPtr bindContext, int flags, ref Guid iid,
+            [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+
+        [DllImport("ole32.dll")]
+        static extern int PropVariantClear(ref PropVariant value);
+
+        static int Number(IPropertyStore store, int id)
+        {
+            var key = new PropertyKey { Format = new Guid("64440491-4C8B-11D1-8B70-080036B11A03"), Id = id };
+            PropVariant value;
+            if (store.GetValue(ref key, out value) != 0) return 0;
+            try { return value.Type == 19 ? (int)(value.Value.ToInt64() & 0x7FFFFFFF) : 0; }   // 19 = unsigned 32-bit
+            finally { PropVariantClear(ref value); }
+        }
+
+        // Call from a single-threaded-apartment thread. False when Windows cannot tell.
+        public static bool TryGetSize(string path, out int width, out int height)
+        {
+            width = height = 0;
+            IPropertyStore store = null;
+            try
+            {
+                Guid iid = typeof(IPropertyStore).GUID;
+                if (SHGetPropertyStoreFromParsingName(Path.GetFullPath(path), IntPtr.Zero, 0, ref iid, out store) != 0 || store == null) return false;
+                width = Number(store, 3);    // frame width
+                height = Number(store, 4);   // frame height
+                return width > 0 && height > 0;
+            }
+            catch { return false; }
+            finally { if (store != null) Marshal.ReleaseComObject(store); }
+        }
+
+        // Either side can qualify, so cropped widescreen (1920x800) and portrait (1080x1920) both count as 1080p.
+        public static string Quality(int width, int height)
+        {
+            int longSide = Math.Max(width, height), shortSide = Math.Min(width, height);
+            if (longSide >= 7000 || shortSide >= 4000) return "8K";
+            if (longSide >= 3600 || shortSide >= 2000) return "4K";
+            if (longSide >= 2400 || shortSide >= 1400) return "1440p";
+            if (longSide >= 1800 || shortSide >= 1000) return "1080p";
+            if (longSide >= 1200 || shortSide >= 700) return "720p";
+            return "SD";
+        }
+    }
+
+    // ------------------------------------------------------------------ reorganizing: planned first, moved only after the preview
+    public class PlanItem
+    {
+        public string Name { get; set; }
+        public string FromText { get; set; }
+        public string ToText { get; set; }
+        public string Info { get; set; }     // resolution
+        public string Source;
+        public string Folder;                // destination folder; null = the file stays
+        public long Size;
+    }
+
+    public static class Reorg
+    {
+        // Why this folder must not be reorganized, or null. "deep" = files in subfolders are moved too.
+        public static string Refusal(string root, bool deep)
+        {
+            string full = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+            if (deep && string.Equals(full, Path.GetPathRoot(full), StringComparison.OrdinalIgnoreCase))
+                return "This is a whole drive. Open a folder inside it first.";
+            var system = new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86,
+                Environment.SpecialFolder.CommonApplicationData, Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData };
+            foreach (var kind in system)
+            {
+                string s = Environment.GetFolderPath(kind);
+                if (s.Length > 0 && full.StartsWith(s.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                    return "This is a Windows or program folder, so ReelSort leaves it alone.";
+            }
+            string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') + "\\";
+            if (deep && profile.StartsWith(full, StringComparison.OrdinalIgnoreCase))
+                return "This holds your whole user profile. Open a folder such as Videos first.";
+            return null;
+        }
+
+        // Skips hidden and system items, folder links and the _Duplicates folder.
+        public static List<FileInfo> Files(string root, bool deep, CancellationToken ct)
+        {
+            var found = new List<FileInfo>();
+            var stack = new Stack<DirectoryInfo>();
+            stack.Push(new DirectoryInfo(root));
+            const FileAttributes Skip = FileAttributes.Hidden | FileAttributes.System;
+            while (stack.Count > 0)
+            {
+                ct.ThrowIfCancellationRequested();
+                var dir = stack.Pop();
+                try { found.AddRange(dir.GetFiles().Where(f => (f.Attributes & Skip) == 0)); } catch { }
+                if (!deep) continue;
+                try
+                {
+                    foreach (var sub in dir.GetDirectories())
+                    {
+                        if ((sub.Attributes & Skip) != 0 || U.IsLink(sub) || sub.Name.StartsWith(".")) continue;
+                        if (string.Equals(sub.Name, "_Duplicates", StringComparison.OrdinalIgnoreCase)) continue;
+                        stack.Push(sub);
+                    }
+                }
+                catch { }
+            }
+            return found.OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        public static string Relative(string root, string path)
+        {
+            string r = path.Substring(Math.Min(path.Length, root.TrimEnd('\\').Length)).Trim('\\');
+            return r.Length == 0 ? "(main folder)" : r;
+        }
+
+        // Removes folders that the move left completely empty, never "root" itself or a folder in "keep".
+        public static int RemoveEmpty(string root, IEnumerable<string> emptied, HashSet<string> keep)
+        {
+            string top = root.TrimEnd('\\') + "\\";
+            int removed = 0;
+            foreach (var start in emptied.Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length).ToList())
+            {
+                string d = start;
+                while (d != null && d.Length > top.Length && d.StartsWith(top, StringComparison.OrdinalIgnoreCase) && !keep.Contains(d.TrimEnd('\\')))
+                {
+                    try
+                    {
+                        if (Directory.Exists(d))
+                        {
+                            if (Directory.EnumerateFileSystemEntries(d).Any()) break;
+                            var info = new DirectoryInfo(d);
+                            info.Attributes &= ~FileAttributes.ReadOnly;
+                            info.Delete();   // not recursive: fails rather than remove anything inside
+                            removed++;
+                        }
+                    }
+                    catch { break; }
+                    d = Path.GetDirectoryName(d);
+                }
+            }
+            return removed;
+        }
+    }
+
+    public class ReorgWindow : Window
+    {
+        readonly string root;
+        readonly bool flatten;
+        CheckBox deepChk, mediaChk, emptyChk;
+        ComboBox groupBox;
+        ListView lv;
+        TextBlock status;
+        Button moveBtn;
+        CancellationTokenSource cts;
+        readonly Dictionary<string, int[]> sizes = new Dictionary<string, int[]>(StringComparer.OrdinalIgnoreCase);
+
+        public List<PlanItem> Plan { get; private set; }
+        public bool RemoveEmptyFolders { get; private set; }
+
+        public ReorgWindow(Window owner, string folder, bool pullUp)
+        {
+            root = folder; flatten = pullUp;
+            Owner = owner; Width = 950; Height = 640; MinWidth = 640; MinHeight = 400;
+            Title = flatten ? "Bring subfolder files into this folder" : "Organize videos by resolution";
+            FontSize = 12 * Prefs.TextScale;
+            WindowStartupLocation = WindowStartupLocation.CenterOwner;
+            Background = Theme.Page;
+            var dock = new DockPanel { Margin = new Thickness(6) };
+            Content = dock;
+
+            var head = new TextBlock
+            {
+                Text = (flatten ? "Files in subfolders move into:  " : "Videos move into resolution folders inside:  ") + root,
+                FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4)
+            };
+            DockPanel.SetDock(head, Dock.Top);
+            dock.Children.Add(head);
+
+            var options = new WrapPanel { Margin = new Thickness(0, 2, 0, 6) };
+            options.Children.Add(U.SectionTag("Options bar"));
+            if (flatten)
+            {
+                mediaChk = Option("Videos & images only", true);
+                mediaChk.Click += (s, e) => Scan();
+                options.Children.Add(mediaChk);
+                emptyChk = Option("Remove folders left empty", true);
+                options.Children.Add(emptyChk);
+            }
+            else
+            {
+                deepChk = Option("Include videos in subfolders", false);
+                deepChk.Click += (s, e) => Scan();
+                options.Children.Add(deepChk);
+                groupBox = new ComboBox { Margin = new Thickness(8, 2, 2, 2), MinWidth = 260 };
+                groupBox.Items.Add("Folders by quality (4K, 1080p, 720p…)");
+                groupBox.Items.Add("Folders by exact size (1920x1080)");
+                groupBox.SelectedIndex = 0;
+                groupBox.SelectionChanged += (s, e) => Scan();
+                options.Children.Add(groupBox);
+            }
+            DockPanel.SetDock(options, Dock.Top);
+            dock.Children.Add(options);
+
+            var actions = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var tag = U.SectionTag("Action bar");
+            DockPanel.SetDock(tag, Dock.Left);
+            actions.Children.Add(tag);
+            var close = U.Btn("cancel", "Close", (s, e) => Close());
+            close.IsCancel = true;
+            DockPanel.SetDock(close, Dock.Right);
+            actions.Children.Add(close);
+            moveBtn = U.Btn("move", "Move files", (s, e) =>
+            {
+                Plan = lv.Items.Cast<PlanItem>().Where(p => p.Folder != null).ToList();
+                RemoveEmptyFolders = emptyChk != null && emptyChk.IsChecked == true;
+                DialogResult = true;
+            });
+            moveBtn.SetResourceReference(FrameworkElement.StyleProperty, "Primary");
+            moveBtn.IsEnabled = false;
+            DockPanel.SetDock(moveBtn, Dock.Right);
+            actions.Children.Add(moveBtn);
+            status = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(4, 0, 8, 0) };
+            actions.Children.Add(status);
+            DockPanel.SetDock(actions, Dock.Bottom);
+            dock.Children.Add(actions);
+
+            var listTag = U.SectionTag("Preview list");
+            DockPanel.SetDock(listTag, Dock.Top);
+            dock.Children.Add(listTag);
+
+            var grid = new GridView();
+            grid.Columns.Add(Column("File", "Name", 280));
+            if (!flatten) grid.Columns.Add(Column("Resolution", "Info", 110));
+            grid.Columns.Add(Column("Now in", "FromText", 220));
+            grid.Columns.Add(Column("After the move", "ToText", 280));
+            lv = new ListView { View = grid, BorderBrush = Theme.Line };
+            dock.Children.Add(lv);
+
+            Closed += (s, e) => { if (cts != null) cts.Cancel(); };
+            Scan();
+        }
+
+        static CheckBox Option(string text, bool on)
+        {
+            return new CheckBox { Content = text, IsChecked = on, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 4, 8, 4) };
+        }
+
+        static GridViewColumn Column(string title, string bind, double width)
+        {
+            return new GridViewColumn { Header = title, DisplayMemberBinding = new Binding(bind), Width = width };
+        }
+
+        // Builds the preview in the background. Nothing is changed here.
+        void Scan()
+        {
+            if (cts != null) cts.Cancel();
+            var mine = new CancellationTokenSource();
+            cts = mine;
+            var ct = mine.Token;
+            moveBtn.IsEnabled = false;
+            U.SetLabel(moveBtn, "move", "Move files");
+            lv.ItemsSource = null;
+            bool deep = flatten || deepChk.IsChecked == true;
+            bool mediaOnly = flatten && mediaChk.IsChecked == true;
+            bool exact = !flatten && groupBox.SelectedIndex == 1;
+            string refusal = Reorg.Refusal(root, deep);
+            if (refusal != null) { status.Text = refusal; return; }
+            status.Text = "Reading files…";
+
+            var worker = new Thread(() =>
+            {
+                try
+                {
+                    var plan = Build(deep, mediaOnly, exact, ct);
+                    Dispatcher.BeginInvoke(new Action(() => { if (!ct.IsCancellationRequested) Preview(plan); }));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    Dispatcher.BeginInvoke(new Action(() => { if (!ct.IsCancellationRequested) status.Text = ex.Message; }));
+                }
+            }) { IsBackground = true };
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+        }
+
+        List<PlanItem> Build(bool deep, bool mediaOnly, bool exact, CancellationToken ct)
+        {
+            var plan = new List<PlanItem>();
+            var taken = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var files = Reorg.Files(root, deep, ct);
+            string top = Path.GetFullPath(root).TrimEnd('\\');
+            if (flatten)
+                files = files.Where(f => !string.Equals(f.DirectoryName.TrimEnd('\\'), top, StringComparison.OrdinalIgnoreCase)
+                    && (!mediaOnly || U.IsMedia(f.Extension))).ToList();
+            else
+                files = files.Where(f => U.VideoExt.Contains(f.Extension)).ToList();
+
+            int read = 0;
+            DateTime last = DateTime.MinValue;
+            foreach (var f in files)
+            {
+                ct.ThrowIfCancellationRequested();
+                var item = new PlanItem { Name = f.Name, Source = f.FullName, FromText = Reorg.Relative(top, f.DirectoryName), Info = "" };
+                try { item.Size = f.Length; } catch { }
+                string folder = root;
+                if (!flatten)
+                {
+                    read++;
+                    if ((DateTime.Now - last).TotalMilliseconds > 300)
+                    {
+                        last = DateTime.Now;
+                        string line = "Reading resolution " + read + " of " + files.Count + "…";
+                        Dispatcher.BeginInvoke(new Action(() => { if (!ct.IsCancellationRequested) status.Text = line; }));
+                    }
+                    int[] wh = null;
+                    lock (sizes) sizes.TryGetValue(f.FullName, out wh);
+                    if (wh == null && !U.IsOnlineOnly(f.FullName))   // reading an online-only file would download it
+                    {
+                        int w, h;
+                        VideoInfo.TryGetSize(f.FullName, out w, out h);
+                        wh = new[] { w, h };
+                        lock (sizes) sizes[f.FullName] = wh;
+                    }
+                    if (wh == null || wh[0] <= 0 || wh[1] <= 0)
+                    {
+                        item.Info = wh == null ? "online only" : "unknown";
+                        item.ToText = "stays where it is";
+                        plan.Add(item);
+                        continue;
+                    }
+                    item.Info = wh[0] + " x " + wh[1];
+                    string group = exact ? wh[0] + "x" + wh[1] : VideoInfo.Quality(wh[0], wh[1]);
+                    folder = Path.Combine(root, group);
+                    // organizing the "1080p" folder itself must not create 1080p\1080p
+                    if (string.Equals(Path.GetFileName(top), group, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(f.DirectoryName.TrimEnd('\\'), top, StringComparison.OrdinalIgnoreCase)) folder = root;
+                    if (string.Equals(f.DirectoryName.TrimEnd('\\'), Path.GetFullPath(folder).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    {
+                        item.ToText = "already there";
+                        plan.Add(item);
+                        continue;
+                    }
+                }
+                item.Folder = folder;
+                string target = Path.Combine(folder, f.Name);
+                for (int i = 1; File.Exists(target) || Directory.Exists(target) || taken.Contains(target); i++)
+                    target = Path.Combine(folder, Path.GetFileNameWithoutExtension(f.Name) + " (" + i + ")" + f.Extension);
+                taken.Add(target);
+                item.ToText = Reorg.Relative(top, target);
+                plan.Add(item);
+            }
+            return plan;
+        }
+
+        void Preview(List<PlanItem> plan)
+        {
+            lv.ItemsSource = plan;
+            var moving = plan.Where(p => p.Folder != null).ToList();
+            int staying = plan.Count - moving.Count;
+            int programs = moving.Count(p => p.Name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || p.Name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase));
+            string text = moving.Count == 0 ? "Nothing to move." : moving.Count + " file(s), " + U.Size(moving.Sum(p => p.Size)) + " to move.";
+            if (staying > 0) text += "  " + staying + " stay.";
+            if (programs > 0) text += "  WARNING: " + programs + " program file(s) included; moving them can stop a program from working.";
+            if (moving.Count > 0) text += "  Undo is available until you close ReelSort.";
+            status.Text = text;
+            U.SetLabel(moveBtn, "move", moving.Count == 0 ? "Move files" : "Move " + moving.Count + " file(s)");
+            moveBtn.IsEnabled = moving.Count > 0;
+        }
+    }
+
+    // ------------------------------------------------------------------ progress bar shown while files move
+    public class MoveProgress : Border
+    {
+        readonly TextBlock text;
+        readonly ProgressBar meter;
+        readonly Button cancel;
+        readonly System.Windows.Threading.DispatcherTimer timer;
+        readonly Stopwatch clock = new Stopwatch();
+        readonly object gate = new object();
+        string verb, name = "";
+        int index, count, ticks;
+        long total, finished, size, copied;
+        volatile bool cancelled;
+
+        public bool Cancelled { get { return cancelled; } }
+
+        public MoveProgress()
+        {
+            var dock = new DockPanel { Margin = new Thickness(8, 4, 8, 4) };
+            cancel = U.Btn("cancel", "Cancel", (s, e) => { cancelled = true; cancel.IsEnabled = false; });
+            cancel.Focusable = false;
+            DockPanel.SetDock(cancel, Dock.Right);
+            dock.Children.Add(cancel);
+            var middle = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+            text = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 4) };
+            meter = new ProgressBar { Height = 10, Minimum = 0, Maximum = 100 };
+            middle.Children.Add(text);
+            middle.Children.Add(meter);
+            dock.Children.Add(middle);
+            Child = dock;
+            BorderBrush = Theme.Line;
+            BorderThickness = new Thickness(0, 1, 0, 0);
+            Visibility = Visibility.Collapsed;
+            timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            timer.Tick += (s, e) => Draw();
+        }
+
+        // Called on the window's thread. The bar appears only if the job takes more than a moment.
+        public void Begin(string action, int items, long bytes)
+        {
+            lock (gate) { verb = action; count = items; total = bytes; index = 0; finished = size = copied = 0; name = ""; }
+            cancelled = false;
+            cancel.IsEnabled = true;
+            ticks = 0;
+            timer.Start();
+        }
+
+        public void End()
+        {
+            timer.Stop();
+            Visibility = Visibility.Collapsed;
+        }
+
+        // Next, Report and Done are called by the thread doing the work.
+        public void Next(string item, long bytes)
+        {
+            lock (gate) { index++; name = item; size = bytes; copied = 0; clock.Restart(); }
+        }
+
+        public void SetTotal(long bytes)
+        {
+            lock (gate) total = bytes;
+        }
+
+        public void Report(long bytes)
+        {
+            lock (gate) copied = bytes;
+        }
+
+        public void Done()
+        {
+            lock (gate) { finished += size; size = copied = 0; }
+        }
+
+        void Draw()
+        {
+            if (++ticks < 2) return;
+            Visibility = Visibility.Visible;
+            lock (gate)
+            {
+                long sent = finished + copied;
+                double percent = total > 0 ? 100.0 * sent / total : 100.0 * Math.Max(0, index - 1) / Math.Max(1, count);
+                meter.IsIndeterminate = count == 1 && copied == 0;
+                meter.Value = Math.Min(100, percent);
+                string line = verb + " " + Math.Max(1, index) + " of " + count + ":  " + name;
+                if (total > 0) line += "   —   " + U.Size(sent) + " of " + U.Size(total) + " (" + (int)percent + "%)";
+                double seconds = clock.Elapsed.TotalSeconds;
+                if (copied > 0 && copied < size && seconds > 1)   // a real copy, so a speed means something
+                {
+                    double speed = copied / seconds;
+                    long left = (long)((total - sent) / speed);
+                    line += "   " + U.Size((long)speed) + "/s, about " + (left < 60 ? left + " s" : (left / 60) + " min " + (left % 60) + " s") + " left";
+                }
+                if (cancelled) line = "Cancelling…";
+                text.Text = line;
+                text.ToolTip = line;
+            }
         }
     }
 
@@ -3079,6 +4256,7 @@ namespace ReelSort
         List<Button> markButtons = new List<Button>();
         CancellationTokenSource cts;
         bool busy, bulkMarking, acting, sampledOnly;
+        MoveProgress moving;
 
         public DupWindow(MainWindow own, List<FileItem> src, string defaultDest)
         {
@@ -3093,11 +4271,12 @@ namespace ReelSort
 
             // 1. scan
             var top = new WrapPanel { Margin = new Thickness(6) };
-            scanBtn = U.Btn("Scan " + src.Count + " listed files", (s, e) => Scan());
+            top.Children.Add(U.SectionTag("Scan bar"));
+            scanBtn = U.Btn("search", "Scan " + src.Count + " listed files", (s, e) => Scan());
             scanBtn.SetResourceReference(FrameworkElement.StyleProperty, "Primary");
             scanBtn.IsDefault = true;
             top.Children.Add(scanBtn);
-            cancelBtn = U.Btn("Cancel scan", (s, e) => { if (cts != null) cts.Cancel(); });
+            cancelBtn = U.Btn("cancel", "Cancel scan", (s, e) => { if (cts != null) cts.Cancel(); });
             cancelBtn.IsEnabled = false;
             top.Children.Add(cancelBtn);
             fullChk = new CheckBox { Content = "Compare whole files (exact, slower)", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0),
@@ -3116,20 +4295,25 @@ namespace ReelSort
             DockPanel.SetDock(prog, Dock.Top);
             dock.Children.Add(prog);
 
+            moving = new MoveProgress();
+            DockPanel.SetDock(moving, Dock.Top);
+            dock.Children.Add(moving);
+
             // 3. act on the marked files (bottom)
             var act2 = new WrapPanel { Margin = new Thickness(6, 0, 6, 6) };
+            act2.Children.Add(U.SectionTag("Remove bar"));
             act2.Children.Add(U.Lbl("Move to:"));
             destBox = new TextBox { Width = 360, Text = defaultDest, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(2) };
             act2.Children.Add(destBox);
-            act2.Children.Add(U.Btn("Browse…", (s, e) =>
+            act2.Children.Add(U.Btn("folder", "Browse…", (s, e) =>
             {
                 using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
                     if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK) destBox.Text = dlg.SelectedPath;
             }));
-            moveMarkedBtn = U.Btn("Move marked", (s, e) => Act(false));
+            moveMarkedBtn = U.Btn("move", "Move marked", (s, e) => Act(false));
             moveMarkedBtn.SetResourceReference(FrameworkElement.StyleProperty, "Primary");
             act2.Children.Add(moveMarkedBtn);
-            recycleMarkedBtn = U.Btn("🗑  Recycle marked", (s, e) => Act(true));
+            recycleMarkedBtn = U.Btn("trash", "Recycle marked", (s, e) => Act(true));
             recycleMarkedBtn.SetResourceReference(FrameworkElement.StyleProperty, "Danger");
             recycleMarkedBtn.Margin = new Thickness(18, 3, 3, 3);
             act2.Children.Add(recycleMarkedBtn);
@@ -3138,16 +4322,17 @@ namespace ReelSort
 
             // 2. choose what to keep (above the action row)
             var act = new WrapPanel { Margin = new Thickness(6) };
+            act.Children.Add(U.SectionTag("Keep bar"));
             act.Children.Add(U.Lbl("In every group, keep the:"));
-            markButtons.Add(U.Btn("Oldest", (s, e) => MarkBy(g => g.OrderBy(d => d.Modified).First())));
-            markButtons.Add(U.Btn("Newest", (s, e) => MarkBy(g => g.OrderByDescending(d => d.Modified).First())));
-            markButtons.Add(U.Btn("Shortest name", (s, e) => MarkBy(g => g.OrderBy(d => d.Name.Length).ThenBy(d => d.Modified).First())));
-            markButtons.Add(U.Btn("Clear marks", (s, e) => { bulkMarking = true; foreach (var d in all) d.IsMarked = false; bulkMarking = false; Summary(); }));
+            markButtons.Add(U.Btn("oldest", "Oldest", (s, e) => MarkBy(g => g.OrderBy(d => d.Modified).First())));
+            markButtons.Add(U.Btn("newest", "Newest", (s, e) => MarkBy(g => g.OrderByDescending(d => d.Modified).First())));
+            markButtons.Add(U.Btn("short", "Shortest name", (s, e) => MarkBy(g => g.OrderBy(d => d.Name.Length).ThenBy(d => d.Modified).First())));
+            markButtons.Add(U.Btn("clear", "Clear marks", (s, e) => { bulkMarking = true; foreach (var d in all) d.IsMarked = false; bulkMarking = false; Summary(); }));
             foreach (var b in markButtons) act.Children.Add(b);
-            openBtn = U.Btn("Open", (s, e) => { var d = lv.SelectedItem as DupItem; if (d != null) U.OpenExternal(d.Path); });
+            openBtn = U.Btn("external", "Open", (s, e) => { var d = lv.SelectedItem as DupItem; if (d != null) U.OpenExternal(d.Path); });
             openBtn.Margin = new Thickness(18, 3, 3, 3);
             act.Children.Add(openBtn);
-            showBtn = U.Btn("Show in Explorer", (s, e) => { var d = lv.SelectedItem as DupItem; if (d != null) U.ShowInExplorer(d.Path); });
+            showBtn = U.Btn("explorer", "Show in Explorer", (s, e) => { var d = lv.SelectedItem as DupItem; if (d != null) U.ShowInExplorer(d.Path); });
             act.Children.Add(showBtn);
             act.Children.Add(new TextBlock { Text = "Space marks or unmarks the selected file.", Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) });
             DockPanel.SetDock(act, Dock.Bottom);
@@ -3195,6 +4380,10 @@ namespace ReelSort
                 e.Handled = true;
             };
             lv.SelectionChanged += (s, e) => UpdateButtons();
+            var resultsTag = U.SectionTag("Results");
+            resultsTag.Margin = new Thickness(8, 0, 0, 2);
+            DockPanel.SetDock(resultsTag, Dock.Top);
+            dock.Children.Add(resultsTag);
             dock.Children.Add(lv);
 
             PreviewKeyDown += (s, e) =>
@@ -3206,7 +4395,7 @@ namespace ReelSort
                 if (acting)
                 {
                     e.Cancel = true;
-                    MessageBox.Show("Files are still being moved or recycled. Close this window when that has finished.", "ReelSort");
+                    MessageBox.Show("Files are still being moved or recycled. Wait for that to finish, or press Cancel first.", "ReelSort");
                     return;
                 }
                 if (cts != null) cts.Cancel();
@@ -3219,8 +4408,8 @@ namespace ReelSort
         {
             var marked = all.Where(d => d.IsMarked).ToList();
             string what = marked.Count == 0 ? "marked" : marked.Count + " marked · " + U.Size(marked.Sum(d => d.Size));
-            moveMarkedBtn.Content = "Move " + what;
-            recycleMarkedBtn.Content = "🗑  Recycle " + what;
+            U.SetLabel(moveMarkedBtn, "move", "Move " + what);
+            U.SetLabel(recycleMarkedBtn, "trash", "Recycle " + what);
             moveMarkedBtn.IsEnabled = recycleMarkedBtn.IsEnabled = !busy && marked.Count > 0;
             foreach (var b in markButtons) b.IsEnabled = !busy && all.Count > 0;
             openBtn.IsEnabled = showBtn.IsEnabled = lv != null && lv.SelectedItem != null;
@@ -3332,6 +4521,7 @@ namespace ReelSort
             busy = true;
             acting = true;
             UpdateButtons();
+            moving.Begin(recycle ? "Recycling" : "Moving", todo.Count, recycle ? 0 : todo.Sum(d => d.Size));
             Thumbs.Pause();
             var res = await Task.Run(() =>
             {
@@ -3339,22 +4529,27 @@ namespace ReelSort
                 if (!recycle) { try { Directory.CreateDirectory(dest); } catch (Exception ex) { errs.Add(ex.Message); return Tuple.Create(done, recs, errs); } }
                 foreach (var d in todo)
                 {
+                    if (moving.Cancelled) break;
+                    moving.Next(d.Name, recycle ? 0 : d.Size);
                     try
                     {
                         if (recycle) U.Recycle(d.Path);
                         else
                         {
                             string target = U.UniquePath(System.IO.Path.Combine(dest, d.Name));
-                            System.IO.File.Move(d.Path, target);
+                            U.MoveFile(d.Path, target, moving.Report, () => moving.Cancelled);
                             recs.Add(new MoveRec { From = d.Path, To = target });
                             U.Log(d.Path, target);
                         }
                         done.Add(d);
                     }
+                    catch (OperationCanceledException) { break; }
                     catch (Exception ex) { errs.Add(d.Name + ": " + ex.Message); }
+                    moving.Done();
                 }
                 return Tuple.Create(done, recs, errs);
             });
+            moving.End();
             Thumbs.Resume();
             busy = false;
             acting = false;
