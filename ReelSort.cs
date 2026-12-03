@@ -3813,8 +3813,13 @@ namespace ReelSort
             foreach (var kind in system)
             {
                 string s = Environment.GetFolderPath(kind);
-                if (s.Length > 0 && full.StartsWith(s.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase))
+                if (s.Length == 0) continue;
+                s = s.TrimEnd('\\') + "\\";
+                if (full.StartsWith(s, StringComparison.OrdinalIgnoreCase))
                     return "This is a Windows or program folder, so ReelSort leaves it alone.";
+                // e.g. AppData, which is not itself listed but holds folders that are
+                if (deep && s.StartsWith(full, StringComparison.OrdinalIgnoreCase))
+                    return "This folder holds Windows or program folders, so ReelSort leaves it alone.";
             }
             string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).TrimEnd('\\') + "\\";
             if (deep && profile.StartsWith(full, StringComparison.OrdinalIgnoreCase))
